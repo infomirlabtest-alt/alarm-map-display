@@ -85,7 +85,7 @@ def http_get(url: str, data: bytes | None = None, timeout: int = 400) -> bytes:
         return r.read()
 
 
-def overpass(query: str) -> dict:
+def overpass(query: str, nonempty: bool = False) -> dict:
     CACHE.mkdir(exist_ok=True)
     key = hashlib.sha1(query.encode()).hexdigest()[:16]
     f = CACHE / f"op_{key}.json"
@@ -99,6 +99,9 @@ def overpass(query: str) -> dict:
             print(f"    Overpass: {url} (спроба {attempt + 1})", flush=True)
             raw = http_get(url, body)
             js = json.loads(raw)
+            if nonempty and not js.get("elements"):
+                # Зеркала с устаревшей/неполной базой иногда отвечают пустым списком
+                raise ValueError("порожня відповідь " + js.get("remark", "")[:120])
             f.write_text(json.dumps(js), encoding="utf-8")
             return js
         except Exception as e:  # noqa: BLE001
@@ -153,10 +156,16 @@ def name_uk(tags: dict) -> str:
     return (tags.get("name:uk") or tags.get("name") or "").strip()
 
 
-def admin_rels(level: int, area: str) -> list[dict]:
-    q = (f"[out:json][timeout:300];{area}->.a;"
-         f'rel(area.a)["boundary"="administrative"]["admin_level"="{level}"];out geom;')
-    return [e for e in overpass(q)["elements"] if e["type"] == "relation"]
+def admin_rels(level: int, area: str | None = None, bbox: tuple | None = None) -> list[dict]:
+    """area — Overpass-область (для всієї країни), bbox — (lon0, lat0, lon1, lat1) для області.
+    Запит по bbox не залежить від бази областей сервера, зайве відсікається геометрією."""
+    sel = '["boundary"="administrative"]["admin_level"="%d"]' % level
+    if bbox is not None:
+        w, s_, e, n = bbox
+        q = f"[out:json][timeout:300];rel{sel}({s_:.4f},{w:.4f},{n:.4f},{e:.4f});out geom;"
+    else:
+        q = f"[out:json][timeout:300];{area}->.a;rel(area.a){sel};out geom;"
+    return [e for e in overpass(q, nonempty=True)["elements"] if e["type"] == "relation"]
 
 
 # ----------------------------------------------------------------------------- геометрия
@@ -341,12 +350,12 @@ def main():
             print(f"  пропускаю {uid}")
             continue
         og = oblast_geo[uid]
-        area = f"area({3600000000 + oblast_rel[uid]})"
+        bbox = og.buffer(0.02).bounds
         print(f"  {OBLASTS[uid][0]} (uid {uid})")
 
         def collect(level):
             out, seen = [], set()
-            for rel in admin_rels(level, area):
+            for rel in admin_rels(level, bbox=bbox):
                 nm = name_uk(rel.get("tags", {}))
                 if not nm or nm in seen:
                     continue
