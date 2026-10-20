@@ -1,0 +1,46 @@
+#include "settings.h"
+
+#include <Preferences.h>
+
+Settings settings;
+
+void Settings::load() {
+  Preferences p;
+  p.begin("amap", true);
+  token = p.getString("token", token);
+  viewMode = p.getUChar("view", viewMode);
+  locMode = p.getUChar("loc", locMode);
+  manualUid = p.getUChar("uid", manualUid);
+  lat = p.getFloat("lat", lat);
+  lon = p.getFloat("lon", lon);
+  brightness = p.getUChar("br", brightness);
+  nightBrightness = p.getUChar("nbr", nightBrightness);
+  nightFrom = p.getUChar("nfrom", nightFrom);
+  nightTo = p.getUChar("nto", nightTo);
+  slideSec = p.getUChar("slide", slideSec);
+  buzzer = p.getBool("buzz", buzzer);
+  demo = p.getBool("demo", demo);
+  ignoreMask = p.getULong("ignore", ignoreMask);
+  p.end();
+  if (slideSec < 3) slideSec = 3;
+}
+
+void Settings::save() {
+  Preferences p;
+  p.begin("amap", false);
+  p.putString("token", token);
+  p.putUChar("view", viewMode);
+  p.putUChar("loc", locMode);
+  p.putUChar("uid", manualUid);
+  p.putFloat("lat", lat);
+  p.putFloat("lon", lon);
+  p.putUChar("br", brightness);
+  p.putUChar("nbr", nightBrightness);
+  p.putUChar("nfrom", nightFrom);
+  p.putUChar("nto", nightTo);
+  p.putUChar("slide", slideSec);
+  p.putBool("buzz", buzzer);
+  p.putBool("demo", demo);
+  p.putULong("ignore", ignoreMask);
+  p.end();
+}

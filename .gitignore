@@ -1,0 +1,16 @@
+# PlatformIO / редакторы
+.pio/
+.vscode/
+__pycache__/
+
+# Python-окружение и кэш генераторов
+tools/.venv/
+tools/cache/
+tools/preview/
+
+# Генерируемые данные: tools/make_fonts.py и tools/build_map.py
+firmware/data/
+
+# Экспорт из OpenSCAD
+*.stl
+*.3mf
