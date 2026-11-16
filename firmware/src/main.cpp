@@ -26,6 +26,10 @@
 
 Shared sh;
 
+// LovyanGFX кладёт растр каждого символа VLW-шрифта на стек (alloca w*h):
+// цифра часов 150 px — ~10 КБ, больше стандартных 8 КБ стека loopTask.
+SET_LOOP_TASK_STACK_SIZE(32 * 1024);
+
 static LGFX tft;
 static LGFX_Sprite canvas(&tft);
 static MapData uaMap, localMap, pickMap;

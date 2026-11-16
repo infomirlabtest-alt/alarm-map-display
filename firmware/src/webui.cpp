@@ -182,7 +182,7 @@ static void handleState() {
     d["lon"] = sh.lon;
     d["geoSource"] = sh.geoSource;
     d["alertsHttp"] = sh.lastHttp;
-    d["alertsAgeSec"] = sh.alertsOkMs ? (millis() - sh.alertsOkMs) / 1000 : -1;
+    d["alertsAgeSec"] = sh.alertsOkMs ? (long)((millis() - sh.alertsOkMs) / 1000) : -1L;
     JsonObject lv = d["levels"].to<JsonObject>();
     for (int i = 0; i < MAX_UID; ++i)
       if (sh.alerts.level[i]) lv[String(i)] = sh.alerts.level[i];
