@@ -10,6 +10,7 @@
 #include <WiFiManager.h>
 
 #include "alerts.h"
+#include "audio.h"
 #include "buzzer.h"
 #include "config.h"
 #include "fonts.h"
@@ -670,6 +671,7 @@ void setup() {
   settings.load();
   sh.token = settings.token;
   buzzerBegin();
+  if (!audioBegin()) log_w("audio disabled");
 
   tft.init();
   curBright = settings.brightness;

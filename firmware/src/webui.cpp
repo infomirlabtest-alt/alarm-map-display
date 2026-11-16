@@ -6,6 +6,7 @@
 #include <WiFi.h>
 #include <WiFiManager.h>
 
+#include "audio.h"
 #include "config.h"
 #include "mapdata.h"
 #include "settings.h"
@@ -105,6 +106,8 @@ static void handleRoot() {
   h += "<div class=row><label>Ніч з, год<input type=number min=0 max=23 name=nfrom value=" + String(settings.nightFrom) + "></label>";
   h += "<label>Ніч до, год<input type=number min=0 max=23 name=nto value=" + String(settings.nightTo) + "></label></div>";
   h += "<label><input type=checkbox name=buzz" + chk(settings.buzzer) + "> Звуковий сигнал</label>";
+  if (audioAvailable())
+    h += "<label>Гучність динаміка, %<input type=number min=0 max=100 name=vol value=" + String(settings.volume) + "></label>";
   h += "<p class=muted>Під час тривоги в вашій області екран вмикається на денну яркість.</p></fieldset>";
 
   h += "<fieldset><legend>Не вважати тривогою (режим «Вся Україна»)</legend><div class=grid>";
@@ -121,6 +124,11 @@ static void handleRoot() {
   h += "<form method=post action=/reboot style=display:inline><button class=sec>Перезавантажити</button></form>";
   h += "<form method=post action=/wifireset style=display:inline onsubmit=\"return confirm('Скинути Wi-Fi?')\">"
        "<button class=warn>Скинути Wi-Fi</button></form>";
+  if (audioAvailable())
+    h += "<form method=post action=/testsound style=display:inline>"
+         "<button class=sec name=s value=0>Тест: тривога поруч</button>"
+         "<button class=sec name=s value=1>Тест: тривога у вас</button>"
+         "<button class=sec name=s value=2>Тест: відбій</button></form>";
   h += "<p><a href=/update>Оновлення прошивки / карт</a> · <a href=/api/state>Стан (JSON)</a></p>";
   h += "<p class=muted>Дані тривог: alerts.in.ua · Погода: Open-Meteo · Геолокація: BeaconDB, ip-api.com · "
        "Карти: © OpenStreetMap contributors (ODbL)</p>";
@@ -165,6 +173,7 @@ static void handleSave() {
   settings.nightFrom = constrain(server.arg("nfrom").toInt(), 0, 23);
   settings.nightTo = constrain(server.arg("nto").toInt(), 0, 23);
   settings.buzzer = server.hasArg("buzz");
+  if (server.hasArg("vol")) settings.volume = constrain(server.arg("vol").toInt(), 0, 100);
   uint32_t mask = 0;
   for (int i = 0; i < MAX_UID; ++i)
     if (server.hasArg("ig" + String(i))) mask |= 1UL << i;
@@ -254,6 +263,10 @@ void webBegin(const MapData* ua, void (*onChange)(uint8_t)) {
     WiFiManager wm;
     wm.resetSettings();
     ESP.restart();
+  });
+  server.on("/testsound", HTTP_POST, [] {
+    audioPlay((Sound)constrain(server.arg("s").toInt(), 0, SND_COUNT - 1));
+    redirectHome();
   });
   server.on("/api/state", HTTP_GET, handleState);
   server.on("/update", HTTP_GET, handleUpdatePage);

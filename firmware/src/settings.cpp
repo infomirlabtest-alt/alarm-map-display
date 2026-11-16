@@ -19,6 +19,7 @@ void Settings::load() {
   nightTo = p.getUChar("nto", nightTo);
   slideSec = p.getUChar("slide", slideSec);
   buzzer = p.getBool("buzz", buzzer);
+  volume = p.getUChar("vol", volume);
   demo = p.getBool("demo", demo);
   ignoreMask = p.getULong("ignore", ignoreMask);
   p.end();
@@ -40,6 +41,7 @@ void Settings::save() {
   p.putUChar("nto", nightTo);
   p.putUChar("slide", slideSec);
   p.putBool("buzz", buzzer);
+  p.putUChar("vol", volume);
   p.putBool("demo", demo);
   p.putULong("ignore", ignoreMask);
   p.end();

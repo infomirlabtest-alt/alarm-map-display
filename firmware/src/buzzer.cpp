@@ -1,5 +1,6 @@
 #include "buzzer.h"
 
+#include "audio.h"
 #include "config.h"
 #include "settings.h"
 
@@ -18,6 +19,10 @@ void buzzerBegin() {
 
 void buzzerPlay(const uint16_t* pattern) {
   if (!settings.buzzer) return;
+  if (audioAvailable()) {  // есть динамик — сирена/голос вместо пищалки
+    audioPlay(pattern == BEEP_URGENT ? SND_URGENT : pattern == BEEP_CLEAR ? SND_CLEAR : SND_ALERT);
+    return;
+  }
   g_pat = pattern;
   g_step = 0;
   g_at = millis();
