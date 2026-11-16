@@ -42,7 +42,7 @@
 ```
 docs/01_components.md      подбор компонентов, распиновка, альтернативы
 docs/02_assembly.md        печать корпуса и сборка
-enclosure/alarm_map_case.scad  параметрический корпус (рамка, крышка, подставка)
+enclosure/alarm_map_case.scad  параметрический корпус (рамка, задняя часть с отсеком динамика, подставка)
 firmware/                  прошивка PlatformIO (Arduino, LovyanGFX)
 tools/build_map.py         генератор карт областей/районов/громад из OpenStreetMap
 tools/make_fonts.py        генератор шрифтов с кириллицей (VLW)
