@@ -219,9 +219,9 @@ module tub() {
       for (h = holes) web_to_side(h, boss_d, z_pb);
       // бобышки подбородка
       for (p = chin_bosses) web_to_side(p, chin_boss_d, z_g - chin_insert_boss);
-      // утолщение стенки у USB (до края платы)
+      // утолщение стенки у USB (до края платы), по всей высоте: поясок рамки здесь вырезан
       translate([in_x0 - eps, usb_y - usb_niche_w / 2 - 1.6, 0])
-        cube([usb_wall_x + 1.6 + gap / 2 - in_x0 - gap / 2, usb_niche_w + 3.2, z_top_int]);
+        cube([usb_wall_x + 1.6 + gap / 2 - in_x0 - gap / 2, usb_niche_w + 3.2, z_g - 0.2]);
       // отсек динамика: торцевые стенки + верхние упоры
       for (s = [-1, 1]) {
         ex = spk_x + s * (spk_l / 2 + 0.3);
