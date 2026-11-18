@@ -64,6 +64,7 @@ static uint8_t dragAct = MA_NONE;
 static int dragLastX = 0;  // слайдер, который тянут пальцем
 static int rotN = 0, rotIdx = 0;
 static bool rotAlarm = false;
+static uint8_t rotLevel = 0;
 static uint32_t slideAt = 0, modalAt = 0, infoUntil = 0;
 static String infoTitle, infoText;
 static uint16_t infoBg = col::OK;
@@ -436,10 +437,18 @@ static bool computeAlarm(const AlertSnapshot& a) {
 
 static void setRotation(bool alarm) {
   rotN = 0;
-  if (alarm && settings.viewMode == VIEW_LOCAL && localMap.ok()) {
+  if (alarm && settings.viewMode == VIEW_LOCAL && localMap.ok() && myLevelNow == 2) {
     rot[rotN++] = SCR_LOCAL;
-    rot[rotN++] = SCR_LOCAL;  // область показывается вдвое дольше
+    rot[rotN++] = SCR_LOCAL;  // тревога у вас: область показывается вдвое дольше, только карты
     rot[rotN++] = SCR_MAP_UA;
+  } else if (alarm && settings.viewMode == VIEW_LOCAL && localMap.ok()) {
+    // тревога в другой части области: карта области и Украины, между ними — обычные слайды
+    rot[rotN++] = SCR_LOCAL;
+    if (settings.slides & SL_CLOCK) rot[rotN++] = SCR_CLOCK;
+    rot[rotN++] = SCR_MAP_UA;
+    if (settings.slides & SL_WEATHER) rot[rotN++] = SCR_WEATHER;
+    rot[rotN++] = SCR_LOCAL;
+    if (settings.slides & SL_FX) rot[rotN++] = SCR_FX;
   } else if (alarm) {
     rot[rotN++] = SCR_MAP_UA;
     rot[rotN++] = SCR_MAP_UA;
@@ -455,6 +464,7 @@ static void setRotation(bool alarm) {
   }
   rotIdx = 0;
   rotAlarm = alarm;
+  rotLevel = myLevelNow;
   slideAt = millis();
   if (!isModal(screen)) screen = rot[0];
   dirty = true;
@@ -533,7 +543,7 @@ static void processEvents() {
       slideAt = millis();
     }
   }
-  if (rotAlarm != alarmNow) setRotation(alarmNow);
+  if (rotAlarm != alarmNow || (alarmNow && rotLevel != myLevelNow)) setRotation(alarmNow);
   if (alarmNow != alarmPrev) applyBrightness(true);
   alarmPrev = alarmNow;
   myLevelPrev = myLevelNow;
