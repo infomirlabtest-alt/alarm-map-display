@@ -19,7 +19,7 @@
 // =====================================================================
 
 /* [Что рендерить] */
-part = "assembly"; // [assembly, bezel, tub, stand, fit_test, print_all, section]
+part = "assembly"; // [assembly, bezel, text, tub, stand, fit_test, print_all, section]
 
 /* [Плата — замеры] */
 pcb_w   = 122.9;  // длина платы
@@ -81,7 +81,8 @@ chin_boss_d = 8.0;
 chin_insert_boss = 6.5;  // высота бобышки рамки в подбородке
 
 /* [Опции] */
-front_text  = "КАРТА ТРИВОГ";  // гравировка на лицевой бровке ("" — нет)
+front_text  = "КАРТА ТРЕВОГ";  // надпись на лицевой бровке ("" — нет)
+text_d      = 0.6;   // глубина надписи: 3 слоя по 0.2, цветная вставка (part = "text")
 back_text   = "";
 vents       = true;
 keyholes    = false;
@@ -164,6 +165,13 @@ module window_cut() {
     }
 }
 
+// надпись: карман в рамке и цветная вставка — одна и та же геометрия, вровень с лицом
+module front_label(h) {
+  translate([0, (out_y0 + v_y0 - win_m) / 2 - 1, total_d - text_d])
+    linear_extrude(h) text(front_text, size = 5.5, halign = "center", valign = "center",
+                           font = "Liberation Sans:style=Bold", spacing = 1.1);
+}
+
 module bezel() {
   ch = 0.8;
   difference() {
@@ -194,10 +202,7 @@ module bezel() {
       translate([h[0], h[1], z_pf]) cylinder(d = 3.2, h = z_g - z_pf - 0.2 + face_t - 1.4);
     }
     for (p = chin_bosses) translate([p[0], p[1], z_g - chin_insert_boss - eps]) cylinder(d = insert_d, h = insert_h);
-    if (len(front_text) > 0)
-      translate([0, (out_y0 + v_y0 - win_m) / 2 - 1, total_d - 0.6])
-        linear_extrude(1) text(front_text, size = 5.5, halign = "center", valign = "center",
-                               font = "Liberation Sans:style=Bold", spacing = 1.1);
+    if (len(front_text) > 0) front_label(text_d + 1);
   }
 }
 
@@ -320,8 +325,11 @@ module fit_test() {
 
 // ---------------------------------------------------------------- вывод
 module bezel_print() { translate([0, 0, total_d]) rotate([180, 0, 0]) bezel(); }
+// вставка в тех же координатах, что и рамка для печати: в слайсере совпадёт сама
+module text_print() { translate([0, 0, total_d]) rotate([180, 0, 0]) front_label(text_d); }
 
 if (part == "bezel") bezel_print();
+else if (part == "text") text_print();
 else if (part == "tub") tub();
 else if (part == "stand") stand();
 else if (part == "fit_test") translate([0, 0, total_d]) rotate([180, 0, 0]) fit_test();
@@ -337,6 +345,7 @@ else if (part == "print_all") {
   }
 } else {
   color("#2b2f36") bezel();
+  if (len(front_text) > 0) color("#d32f2f") front_label(text_d);
   color("#3a404a", 0.6) tub();
   dummies();
 }
