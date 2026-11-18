@@ -20,7 +20,8 @@
 
 static constexpr i2s_port_t PORT = I2S_NUM_0;
 static constexpr uint32_t SYNTH_RATE = 22050;
-static const char* const FILES[SND_COUNT] = {"/sounds/alert.wav", "/sounds/urgent.wav", "/sounds/clear.wav"};
+static const char* const FILES[SND_COUNT] = {"/sounds/alert.wav", "/sounds/urgent.wav", "/sounds/clear.wav",
+                                             nullptr};
 
 static QueueHandle_t g_queue = nullptr;
 static volatile bool g_stop = false;
@@ -38,6 +39,7 @@ static void out(int16_t* s, size_t n) {
 
 // ------------------------------------------------------------- WAV из LittleFS
 static bool playWav(const char* path) {
+  if (!path) return false;
   File f = LittleFS.open(path, "r");
   if (!f) return false;
   uint8_t hdr[12];
@@ -125,6 +127,9 @@ static void synth(Sound s) {
         sweep(500, 1100, 1200, 0.8f, ph);
         sweep(1100, 500, 1200, 0.8f, ph);
       }
+      break;
+    case SND_BEEP:
+      sweep(880, 880, 180, 0.7f, ph, true);
       break;
     case SND_CLEAR:  // мягкий двухтональный сигнал
     default:

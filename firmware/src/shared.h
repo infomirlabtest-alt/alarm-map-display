@@ -3,15 +3,32 @@
 #include <Arduino.h>
 
 #include "alerts.h"
+#include "fx.h"
+#include "settings.h"
 #include "weather.h"
+
+struct SrcState {          // состояние одного источника тревог
+  int http = 0;            // последний код (-100 — нет токена/ключа, 0 — ещё не опрашивался)
+  uint32_t okMs = 0;       // millis() последнего успешного ответа
+};
 
 struct Shared {
   SemaphoreHandle_t mtx = nullptr;
   AlertSnapshot alerts;
   Weather weather;
-  String token;
-  int lastHttp = 0;          // последний код alerts.in.ua (-100 — нет токена)
-  uint32_t alertsOkMs = 0;   // millis() последнего успешного ответа (200/304)
+  FxRates fx;
+
+  // настройки источника (копия settings, чтобы не трогать String из другого ядра)
+  String token, uaKey;
+  uint8_t alertSrc = SRC_AUTO;
+  bool fallback = true;
+  bool wantFx = true;
+
+  SrcState src[SRC_COUNT];
+  uint8_t primary = SRC_SIREN;  // какой источник выбран (SRC_AUTO уже раскрыт)
+  uint8_t active = SRC_SIREN;   // откуда сейчас берутся данные (может быть резервный)
+  int lastHttp = 0;             // код основного источника
+  uint32_t alertsOkMs = 0;      // millis() последнего успешного ответа активного источника
 
   float lat = NAN, lon = NAN;
   bool geoOk = false;

@@ -46,15 +46,25 @@ static void handleRoot() {
   float lat, lon;
   bool geoOk;
   String src;
-  int http;
+  int http[SRC_COUNT];
+  uint8_t primary, active;
   {
     ShLock l;
     lat = sh.lat;
     lon = sh.lon;
     geoOk = sh.geoOk;
     src = sh.geoSource;
-    http = sh.lastHttp;
+    for (int i = 0; i < SRC_COUNT; ++i) http[i] = sh.src[i].http;
+    primary = sh.primary;
+    active = sh.active;
   }
+  auto st = [&](uint8_t s) -> String {
+    const int c = http[s];
+    if (c == 0) return "ще не опитувалось";
+    if (c == 200 || c == 304) return "OK";
+    if (c == -100) return "немає токена / ключа";
+    return "помилка " + String(c);
+  };
   String h;
   h.reserve(12000);
   h += FPSTR(CSS);
@@ -63,24 +73,43 @@ static void handleRoot() {
        String(WiFi.RSSI()) + " dBm)<br>Локація: ";
   if (geoOk) h += String(lat, 4) + ", " + String(lon, 4) + " — " + esc(src);
   else h += "не визначена";
-  h += "<br>alerts.in.ua: ";
-  if (http == 200 || http == 304) h += "OK";
-  else if (http == -100) h += "немає токена";
-  else h += "помилка " + String(http);
+  h += "<br>Тривоги: " + String(srcName(active)) + " — " + st(active);
+  if (active != primary) h += " (резерв; " + String(srcName(primary)) + ": " + st(primary) + ")";
   h += "</p><form method=post action=/save>";
 
-  h += "<fieldset><legend>Джерело даних</legend><label>Токен API alerts.in.ua "
+  h += "<fieldset><legend>Джерело даних</legend><label>Звідки брати тривоги<select name=src>";
+  static const char* const SRC_DESC[SRC_COUNT] = {
+      "Авто: alerts.in.ua, якщо є токен; інакше ukrainealarm.com, якщо є ключ; інакше siren.pp.ua",
+      "alerts.in.ua — з типами загроз (БпЛА, балістика, КАБ…), потрібен токен",
+      "ukrainealarm.com — офіційний API «Повітряної тривоги», потрібен ключ",
+      "siren.pp.ua — публічне дзеркало ukrainealarm, без ключа"};
+  for (int s = 0; s < SRC_COUNT; ++s)
+    h += "<option value=" + String(s) + sel(settings.alertSrc == s) + ">" + SRC_DESC[s] + "</option>";
+  h += "</select></label><label><input type=checkbox name=fb" + chk(settings.fallback) +
+       "> Резерв: якщо основне джерело не відповідає — siren.pp.ua</label>";
+  h += "<label>Токен API alerts.in.ua "
        "<a href='https://alerts.in.ua/api-request' target=_blank>(отримати)</a>"
        "<input type=password name=token placeholder='";
   h += settings.token.length() ? "збережено — залиште порожнім, щоб не змінювати" : "вставте токен";
-  h += "'></label><label><input type=checkbox name=demo" + chk(settings.demo) +
+  h += "'></label><label>Ключ API ukrainealarm.com "
+       "<a href='https://api.ukrainealarm.com/' target=_blank>(отримати)</a>"
+       "<input type=password name=uakey placeholder='";
+  h += settings.uaKey.length() ? "збережено — залиште порожнім, щоб не змінювати" : "вставте ключ";
+  h += "'></label><label><input type=checkbox name=delkeys> Видалити збережені токен і ключ</label>";
+  h += "<label><input type=checkbox name=demo" + chk(settings.demo) +
        "> Демо-режим (вигадані тривоги для перевірки екрана)</label></fieldset>";
 
   h += "<fieldset><legend>Що показувати</legend><label>Режим<select name=view>";
   h += "<option value=1" + sel(settings.viewMode == 1) + ">Моя локація: при тривозі в області — карта області по районах</option>";
   h += "<option value=0" + sel(settings.viewMode == 0) + ">Вся Україна: при будь-якій тривозі — карта України</option>";
   h += "</select></label><label>Тривалість слайду, с <input type=number min=3 max=120 name=slide value=" +
-       String(settings.slideSec) + "></label></fieldset>";
+       String(settings.slideSec) + "></label><p>Слайди у спокійний час:</p><div class=grid>";
+  static const char* const SL_NAMES[] = {"Годинник і дата", "Погода", "Карта України", "Курс валют"};
+  for (int i = 0; i < 4; ++i)
+    h += "<label><input type=checkbox name=sl" + String(i) + chk(settings.slides >> i & 1) + "> " + SL_NAMES[i] +
+         "</label>";
+  h += "</div><label><input type=checkbox name=anim" + chk(settings.anim) +
+       "> Анімація зміни екранів</label></fieldset>";
 
   h += "<fieldset><legend>Локація</legend><label>Спосіб<select name=loc>";
   h += "<option value=0" + sel(settings.locMode == 0) + ">Автоматично (Wi-Fi, потім IP)</option>";
@@ -130,7 +159,7 @@ static void handleRoot() {
          "<button class=sec name=s value=1>Тест: тривога у вас</button>"
          "<button class=sec name=s value=2>Тест: відбій</button></form>";
   h += "<p><a href=/update>Оновлення прошивки / карт</a> · <a href=/api/state>Стан (JSON)</a></p>";
-  h += "<p class=muted>Дані тривог: alerts.in.ua · Погода: Open-Meteo · Геолокація: BeaconDB, ip-api.com · "
+  h += "<p class=muted>Дані тривог: alerts.in.ua, ukrainealarm.com, siren.pp.ua · Курси: НБУ, monobank · Погода: Open-Meteo · Геолокація: BeaconDB, ip-api.com · "
        "Карти: © OpenStreetMap contributors (ODbL)</p>";
   server.send(200, "text/html; charset=utf-8", h);
 }
@@ -148,6 +177,24 @@ static void handleSave() {
     settings.token.trim();
     flags |= WEB_TOKEN;
   }
+  const String uakey = server.arg("uakey");
+  if (uakey.length()) {
+    settings.uaKey = uakey;
+    settings.uaKey.trim();
+    flags |= WEB_TOKEN;
+  }
+  if (server.hasArg("delkeys")) {
+    settings.token = "";
+    settings.uaKey = "";
+    flags |= WEB_TOKEN;
+  }
+  settings.alertSrc = constrain(server.arg("src").toInt(), 0, SRC_COUNT - 1);
+  settings.fallback = server.hasArg("fb");
+  uint8_t slides = 0;
+  for (int i = 0; i < 4; ++i)
+    if (server.hasArg("sl" + String(i))) slides |= 1 << i;
+  settings.slides = slides ? slides : SL_CLOCK;
+  settings.anim = server.hasArg("anim");
   settings.demo = server.hasArg("demo");
   settings.viewMode = server.arg("view").toInt() ? VIEW_LOCAL : VIEW_UKRAINE;
   settings.slideSec = constrain(server.arg("slide").toInt(), 3, 120);
@@ -191,6 +238,8 @@ static void handleState() {
     d["lon"] = sh.lon;
     d["geoSource"] = sh.geoSource;
     d["alertsHttp"] = sh.lastHttp;
+    d["alertsSource"] = srcName(sh.active);
+    d["alertsPrimary"] = srcName(sh.primary);
     d["alertsAgeSec"] = sh.alertsOkMs ? (long)((millis() - sh.alertsOkMs) / 1000) : -1L;
     JsonObject lv = d["levels"].to<JsonObject>();
     for (int i = 0; i < MAX_UID; ++i)

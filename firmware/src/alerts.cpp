@@ -68,12 +68,6 @@ static int toInt(JsonVariantConst v) {
   return v.as<int>();
 }
 
-struct SpiRamAllocator : ArduinoJson::Allocator {
-  void* allocate(size_t n) override { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); }
-  void deallocate(void* p) override { heap_caps_free(p); }
-  void* reallocate(void* p, size_t n) override { return heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM); }
-};
-
 int fetchAlerts(const String& token, AlertSnapshot& out, String& lastModified) {
   WiFiClientSecure client;
   client.setInsecure();  // без пиннинга сертификата: устройство только читает публичные данные

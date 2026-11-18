@@ -1,7 +1,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION "1.0.0"
+#define FW_VERSION "1.1.0"
 
 #ifndef BUZZER_PIN
 #define BUZZER_PIN 17
@@ -22,6 +22,7 @@ constexpr int PANEL_W = SCREEN_W - MAP_W;
 constexpr uint32_t ALERTS_POLL_MS = 15000;
 constexpr uint32_t ALERTS_STALE_MS = 120000;
 constexpr uint32_t WEATHER_POLL_MS = 15UL * 60 * 1000;
+constexpr uint32_t FX_POLL_MS = 30UL * 60 * 1000;
 constexpr uint32_t GEO_RETRY_MS = 5UL * 60 * 1000;
 
 constexpr const char* TZ_INFO = "EET-2EEST,M3.5.0/3,M10.5.0/4";  // Europe/Kyiv

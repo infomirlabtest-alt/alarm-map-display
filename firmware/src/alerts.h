@@ -1,6 +1,8 @@
 #pragma once
 #include <Arduino.h>
 
+#include <ArduinoJson.h>
+
 #include <vector>
 
 #include "config.h"
@@ -37,6 +39,8 @@ struct SubAlert {  // тревога ниже уровня области
 
 struct AlertSnapshot {
   bool valid = false;
+  uint8_t source = 0;      // AlertSrc, откуда пришли данные
+  bool hasThreats = true;  // источник сообщает типы угроз (БпЛА, балістика…)
   uint32_t version = 0;
   time_t fetchedAt = 0;
   uint8_t level[MAX_UID] = {};     // 0 — нет, 1 — частично (район/громада), 2 — вся область
@@ -66,3 +70,17 @@ bool isOblastUid(int uid);
 
 // HTTP-код: 200 — out заполнен, 304 — без изменений, <0 — сеть/парсинг.
 int fetchAlerts(const String& token, AlertSnapshot& out, String& lastModified);
+
+// api.ukrainealarm.com и siren.pp.ua (один формат API v3). base — "https://…/api/v3", key — "" для siren.
+// Справочник регионов (область ← район ← громада) грузится один раз.
+bool uaRegionsReady();
+bool uaFetchRegions(const char* base, const String& key);
+// 200 — индекс получен; idx меняется при любом изменении тревог
+int uaFetchStatus(const char* base, const String& key, uint64_t& idx);
+int uaFetchAlerts(const char* base, const String& key, AlertSnapshot& out);
+
+struct SpiRamAllocator : ArduinoJson::Allocator {
+  void* allocate(size_t n) override { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); }
+  void deallocate(void* p) override { heap_caps_free(p); }
+  void* reallocate(void* p, size_t n) override { return heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM); }
+};

@@ -3,6 +3,8 @@
 #include "config.h"
 #include "lgfx_board.h"
 #include "mapdata.h"
+#include "fx.h"
+#include "settings.h"
 #include "weather.h"
 
 enum Screen : uint8_t {
@@ -10,6 +12,7 @@ enum Screen : uint8_t {
   SCR_WEATHER,
   SCR_MAP_UA,
   SCR_LOCAL,
+  SCR_FX,
   SCR_MENU,
   SCR_PICK_OBLAST,
   SCR_PICK_POINT,
@@ -54,6 +57,28 @@ struct UiCtx {
   int rssi = 0;
   uint8_t viewMode = 0;
   String ip, alertError;
+  const FxRates* fx = nullptr;
+  bool audio = false;            // есть динамик
+  uint8_t menuPage = 0;
+  uint8_t primarySrc = 0, activeSrc = 0;
+  int srcHttp[SRC_COUNT] = {};
+  bool hasToken = false, hasKey = false;
+};
+
+// Экранные настройки: вкладки слева, строки с элементами справа.
+enum MenuPage : uint8_t { MP_MAIN, MP_SCREEN, MP_SOUND, MP_SOURCE, MP_SLIDES, MP_COUNT };
+enum MenuAct : uint8_t {
+  MA_NONE, MA_PAGE, MA_CLOSE,
+  MA_VIEW, MA_PICKLOC, MA_AUTOLOC, MA_DEMO,
+  MA_BR_DAY, MA_BR_NIGHT, MA_NIGHT_FROM, MA_NIGHT_TO, MA_SLIDE_SEC, MA_ANIM,
+  MA_SOUND, MA_VOL, MA_TEST_ALERT, MA_TEST_CLEAR,
+  MA_SRC, MA_FALLBACK,
+  MA_SLIDE_BIT,
+};
+struct MenuHit {
+  uint8_t act = MA_NONE;
+  int value = 0;        // номер вкладки, ±1 для степпера, значение слайдера, бит слайда…
+  bool slider = false;  // можно тянуть пальцем
 };
 
 void uiTopBar(LGFX_Sprite& c, const UiCtx& u, const String& title, uint16_t titleColor);
@@ -62,9 +87,11 @@ void uiWeather(LGFX_Sprite& c, const UiCtx& u);
 void uiUkraine(LGFX_Sprite& c, const UiCtx& u, bool pick);
 void uiLocal(LGFX_Sprite& c, const UiCtx& u, const MapData& m, bool pick);
 void uiMenu(LGFX_Sprite& c, const UiCtx& u);
+void uiFx(LGFX_Sprite& c, const UiCtx& u);
 void uiInfo(LGFX_Sprite& c, const String& title, const String& text, uint16_t bg);
 
-int uiMenuHit(int x, int y);         // 0..7 или -1
+MenuHit uiMenuHit(const UiCtx& u, int x, int y);
+int uiMenuSlider(const UiCtx& u, uint8_t act, int x);  // значение слайдера при перетаскивании
 int uiPanelButtonHit(int x, int y);  // 0 «Вся область», 1 «Назад», -1
 
 uint8_t localRegionLevel(const AlertSnapshot& al, const MapData& m, int idx);

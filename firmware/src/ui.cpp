@@ -17,10 +17,6 @@ struct Rect {
   bool hit(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 
-static const Rect MENU_BTNS[8] = {
-    {30, 60, 360, 72},  {410, 60, 360, 72},  {30, 148, 360, 72}, {410, 148, 360, 72},
-    {30, 236, 360, 72}, {410, 236, 360, 72}, {30, 324, 360, 72}, {410, 324, 360, 72},
-};
 static const Rect PANEL_BTNS[2] = {
     {PANEL_X + 10, 340, PANEL_W - 20, 56},
     {PANEL_X + 10, 410, PANEL_W - 20, 56},
@@ -270,6 +266,10 @@ void uiTopBar(LGFX_Sprite& c, const UiCtx& u, const String& title, uint16_t titl
   if (u.demo) {
     c.setTextColor(col::YEL);
     c.drawString("ДЕМО", x, TOPBAR_H / 2);
+  } else if (u.activeSrc != u.primarySrc) {  // основной источник не отвечает — данные из резерва
+    useFont(c, F_SMALL);
+    c.setTextColor(col::DIM);
+    c.drawString("резерв", x, TOPBAR_H / 2);
   }
 }
 
@@ -610,29 +610,348 @@ void uiLocal(LGFX_Sprite& c, const UiCtx& u, const MapData& m, bool pick) {
   }
 }
 
+// ---------------------------------------------------------------- меню настроек
+
+namespace {
+
+enum WKind : uint8_t { W_TAB, W_BUTTON, W_TOGGLE, W_SLIDER, W_STEPPER, W_RADIO, W_TEXT };
+
+struct Widget {
+  Rect r;
+  uint8_t kind = W_TEXT, act = MA_NONE;
+  int arg = 0;
+  String label, text;
+  bool on = false;
+  int val = 0, vmin = 0, vmax = 100;
+};
+
+constexpr int TAB_W = 190, CX = 205, CW = SCREEN_W - CX - 12, ROW0 = 50, ROW_H = 62, ROW_STEP = 71;
+
+Rect row(int i) { return {CX, ROW0 + i * ROW_STEP, CW, ROW_H}; }
+Rect half(int i, int side) {
+  Rect r = row(i);
+  r.w = (CW - 10) / 2;
+  if (side) r.x += r.w + 10;
+  return r;
+}
+
+String pct(int v) { return String((v * 100 + 127) / 255) + "%"; }
+String hh(int h) {
+  char b[8];
+  snprintf(b, sizeof b, "%02d:00", h);
+  return b;
+}
+
+String httpText(int code) {
+  switch (code) {
+    case 0: return "ще не опитувалось";
+    case 200:
+    case 304: return "працює";
+    case -100: return "немає токена / ключа";
+    case -3: return "не вдалося завантажити регіони";
+    case 401:
+    case 403: return "невірний токен / ключ";
+    case 429: return "забагато запитів";
+    default: return code < 0 ? String("немає зв'язку") : "помилка " + String(code);
+  }
+}
+
+std::vector<Widget> buildMenu(const UiCtx& u) {
+  std::vector<Widget> w;
+  auto add = [&](const Rect& r, uint8_t kind, uint8_t act, const String& label, int arg = 0) -> Widget& {
+    Widget x;
+    x.r = r;
+    x.kind = kind;
+    x.act = act;
+    x.label = label;
+    x.arg = arg;
+    w.push_back(x);
+    return w.back();
+  };
+  w.reserve(16);
+  static const char* const TABS[MP_COUNT] = {"Основне", "Екран", "Звук", "Джерело", "Слайди"};
+  for (int i = 0; i < MP_COUNT; ++i)
+    add({10, ROW0 + i * ROW_STEP, TAB_W - 20, ROW_H}, W_TAB, MA_PAGE, TABS[i], i).on = u.menuPage == i;
+  add({10, ROW0 + 5 * ROW_STEP, TAB_W - 20, ROW_H}, W_TAB, MA_CLOSE, "Закрити");
+
+  switch (u.menuPage) {
+    case MP_MAIN: {
+      add(half(0, 0), W_BUTTON, MA_VIEW, "Моя локація", VIEW_LOCAL).on = u.viewMode == VIEW_LOCAL;
+      add(half(0, 1), W_BUTTON, MA_VIEW, "Вся Україна", VIEW_UKRAINE).on = u.viewMode == VIEW_UKRAINE;
+      add(row(1), W_TEXT, MA_NONE, "Локація: " + (u.myLabel.length() ? u.myLabel : String("не визначена")));
+      add(half(2, 0), W_BUTTON, MA_PICKLOC, "Обрати на карті");
+      add(half(2, 1), W_BUTTON, MA_AUTOLOC, "Визначити автоматично");
+      add(row(3), W_TOGGLE, MA_DEMO, "Демо-режим (вигадані тривоги)").on = u.demo;
+      add(row(4), W_TEXT, MA_NONE,
+          "Токени, координати та оновлення: http://" + u.ip + "  або  http://alarmmap.local");
+      add(row(5), W_TEXT, MA_NONE, "Прошивка v" FW_VERSION ".  Коротке натискання — наступний екран, довге — меню.");
+      break;
+    }
+    case MP_SCREEN: {
+      Widget& d = add(row(0), W_SLIDER, MA_BR_DAY, "Яскравість вдень");
+      d.vmin = 5, d.vmax = 255, d.val = settings.brightness, d.text = pct(settings.brightness);
+      Widget& n = add(row(1), W_SLIDER, MA_BR_NIGHT, "Яскравість вночі");
+      n.vmin = 0, n.vmax = 255, n.val = settings.nightBrightness, n.text = pct(settings.nightBrightness);
+      add(row(2), W_STEPPER, MA_NIGHT_FROM, "Ніч починається").text = hh(settings.nightFrom);
+      add(row(3), W_STEPPER, MA_NIGHT_TO, "Ніч закінчується").text = hh(settings.nightTo);
+      add(row(4), W_STEPPER, MA_SLIDE_SEC, "Тривалість слайду").text = String(settings.slideSec) + " с";
+      add(row(5), W_TOGGLE, MA_ANIM, "Анімація зміни екранів").on = settings.anim;
+      break;
+    }
+    case MP_SOUND: {
+      add(row(0), W_TOGGLE, MA_SOUND, "Звук при тривозі та відбої").on = settings.buzzer;
+      if (u.audio) {
+        Widget& v = add(row(1), W_SLIDER, MA_VOL, "Гучність");
+        v.vmin = 0, v.vmax = 100, v.val = settings.volume, v.text = String(settings.volume) + "%";
+        add(half(2, 0), W_BUTTON, MA_TEST_ALERT, "Тест: тривога");
+        add(half(2, 1), W_BUTTON, MA_TEST_CLEAR, "Тест: відбій");
+        add(row(3), W_TEXT, MA_NONE, "Тривога у вашому районі — швидка сирена, в області — повільна.");
+      } else {
+        add(row(1), W_TEXT, MA_NONE, "Динамік не знайдено: працює пищалка на IO17.");
+      }
+      break;
+    }
+    case MP_SOURCE: {
+      for (uint8_t s = SRC_AUTO; s < SRC_COUNT; ++s) {
+        Widget& r = add(row(s), W_RADIO, MA_SRC, srcName(s), s);
+        r.on = settings.alertSrc == s;
+        String t;
+        if (s == SRC_AUTO) t = "за наявності токена, інакше siren.pp.ua";
+        else if (s == SRC_ALERTSINUA) t = u.hasToken ? "типи загроз · " + httpText(u.srcHttp[s]) : String("потрібен токен");
+        else if (s == SRC_UKRAINEALARM) t = u.hasKey ? httpText(u.srcHttp[s]) : String("потрібен ключ");
+        else t = "без ключа · " + httpText(u.srcHttp[s]);
+        if (s != SRC_AUTO && s == u.activeSrc) t += "  ·  ЗАРАЗ";
+        r.text = t;
+      }
+      add(row(4), W_TOGGLE, MA_FALLBACK, "Резерв siren.pp.ua, якщо основне не відповідає").on = settings.fallback;
+      add(row(5), W_TEXT, MA_NONE, "Токен alerts.in.ua і ключ ukrainealarm.com вводяться у веб-налаштуваннях.");
+      break;
+    }
+    case MP_SLIDES: {
+      add(row(0), W_TOGGLE, MA_SLIDE_BIT, "Годинник і дата", SL_CLOCK).on = settings.slides & SL_CLOCK;
+      add(row(1), W_TOGGLE, MA_SLIDE_BIT, "Погода", SL_WEATHER).on = settings.slides & SL_WEATHER;
+      add(row(2), W_TOGGLE, MA_SLIDE_BIT, "Карта України", SL_MAP).on = settings.slides & SL_MAP;
+      add(row(3), W_TOGGLE, MA_SLIDE_BIT, "Курс валют (НБУ, monobank)", SL_FX).on = settings.slides & SL_FX;
+      add(row(4), W_TEXT, MA_NONE,
+          "Під час тривоги карта показується завжди. Хоча б один слайд лишається увімкненим.");
+      break;
+    }
+  }
+  return w;
+}
+
+// кнопки степпера «−» и «+» справа
+Rect stepBtn(const Rect& r, int dir) { return {r.x + r.w - (dir < 0 ? 196 : 66), r.y + 8, 58, r.h - 16}; }
+Rect sliderTrack(const Rect& r) { return {r.x + 20, r.y + 44, r.w - 40, 8}; }
+
+int sliderValue(const Widget& w, int x) {
+  const Rect t = sliderTrack(w.r);
+  return w.vmin + (int)((long)constrain(x - t.x, 0, t.w) * (w.vmax - w.vmin) / t.w);
+}
+
+void drawWidget(LGFX_Sprite& c, const Widget& w) {
+  const Rect& r = w.r;
+  switch (w.kind) {
+    case W_TAB: {
+      if (w.on) c.fillRoundRect(r.x, r.y, r.w, r.h, 12, col::BTN_ON);
+      else c.drawRoundRect(r.x, r.y, r.w, r.h, 12, w.act == MA_CLOSE ? col::EDGE : col::EDGE_DIM);
+      useFont(c, F_TEXT);
+      c.setTextDatum(DT::middle_center);
+      c.setTextColor(w.on ? col::WHITE : col::TEXT);
+      c.drawString(w.label.c_str(), r.x + r.w / 2, r.y + r.h / 2);
+      break;
+    }
+    case W_BUTTON: drawButton(c, r, w.label.c_str(), w.on); break;
+    case W_TOGGLE: {
+      c.fillRoundRect(r.x, r.y, r.w, r.h, 12, col::BTN);
+      useFont(c, F_TEXT);
+      c.setTextDatum(DT::middle_left);
+      c.setTextColor(col::TEXT);
+      c.drawString(w.label.c_str(), r.x + 18, r.y + r.h / 2);
+      const int sx = r.x + r.w - 84, sy = r.y + (r.h - 34) / 2;
+      c.fillRoundRect(sx, sy, 66, 34, 17, w.on ? col::ACCENT : col::EDGE_DIM);
+      c.fillCircle(w.on ? sx + 49 : sx + 17, sy + 17, 13, col::WHITE);
+      break;
+    }
+    case W_SLIDER: {
+      c.fillRoundRect(r.x, r.y, r.w, r.h, 12, col::BTN);
+      useFont(c, F_TEXT);
+      c.setTextColor(col::TEXT);
+      c.setTextDatum(DT::middle_left);
+      c.drawString(w.label.c_str(), r.x + 18, r.y + 20);
+      c.setTextDatum(DT::middle_right);
+      c.drawString(w.text.c_str(), r.x + r.w - 18, r.y + 20);
+      const Rect t = sliderTrack(r);
+      const int kx = t.x + (int)((long)(w.val - w.vmin) * t.w / max(1, w.vmax - w.vmin));
+      c.fillRoundRect(t.x, t.y, t.w, t.h, 4, col::EDGE_DIM);
+      c.fillRoundRect(t.x, t.y, kx - t.x + 4, t.h, 4, col::ACCENT);
+      c.fillCircle(kx, t.y + t.h / 2, 11, col::WHITE);
+      break;
+    }
+    case W_STEPPER: {
+      c.fillRoundRect(r.x, r.y, r.w, r.h, 12, col::BTN);
+      useFont(c, F_TEXT);
+      c.setTextDatum(DT::middle_left);
+      c.setTextColor(col::TEXT);
+      c.drawString(w.label.c_str(), r.x + 18, r.y + r.h / 2);
+      for (int dir : {-1, 1}) {
+        const Rect b = stepBtn(r, dir);
+        c.fillRoundRect(b.x, b.y, b.w, b.h, 10, col::BTN_ON);
+        useFont(c, F_TITLE);
+        c.setTextDatum(DT::middle_center);
+        c.setTextColor(col::WHITE);
+        c.drawString(dir < 0 ? "−" : "+", b.x + b.w / 2, b.y + b.h / 2);
+      }
+      useFont(c, F_TITLE);
+      c.setTextDatum(DT::middle_center);
+      c.setTextColor(col::TEXT);
+      c.drawString(w.text.c_str(), r.x + r.w - 102, r.y + r.h / 2);
+      break;
+    }
+    case W_RADIO: {
+      c.fillRoundRect(r.x, r.y, r.w, r.h, 12, w.on ? col::rgb(22, 52, 84) : col::BTN);
+      if (w.on) c.drawRoundRect(r.x, r.y, r.w, r.h, 12, col::ACCENT);
+      const int cx = r.x + 30, cy = r.y + r.h / 2;
+      c.drawCircle(cx, cy, 12, w.on ? col::ACCENT : col::DIM);
+      c.drawCircle(cx, cy, 11, w.on ? col::ACCENT : col::DIM);
+      if (w.on) c.fillCircle(cx, cy, 7, col::ACCENT);
+      useFont(c, F_TEXT);
+      c.setTextDatum(DT::middle_left);
+      c.setTextColor(col::TEXT);
+      c.drawString(w.label.c_str(), r.x + 56, r.y + 20);
+      useFont(c, F_SMALL);
+      c.setTextColor(w.text.indexOf("ЗАРАЗ") >= 0 ? col::rgb(120, 220, 130) : col::DIM);
+      c.drawString(w.text.c_str(), r.x + 56, r.y + 44);
+      break;
+    }
+    case W_TEXT: {
+      useFont(c, F_SMALL);
+      c.setTextDatum(DT::top_left);
+      c.setTextColor(col::DIM);
+      drawWrapped(c, w.label, r.x + 6, r.y + 8, r.w - 12, 22, 2);
+      break;
+    }
+  }
+}
+
+}  // namespace
+
 void uiMenu(LGFX_Sprite& c, const UiCtx& u) {
   c.fillScreen(col::BG);
-  uiTopBar(c, u, "Меню", col::TEXT);
-  drawButton(c, MENU_BTNS[0], u.viewMode == 0 ? "Режим: вся Україна" : "Режим: моя локація", true);
-  drawButton(c, MENU_BTNS[1], "Обрати локацію на карті", false);
-  drawButton(c, MENU_BTNS[2], "Визначити автоматично", false);
-  drawButton(c, MENU_BTNS[3], u.buzzer ? "Звук: увімкнено" : "Звук: вимкнено", u.buzzer);
-  drawButton(c, MENU_BTNS[4], "Яскравість  −", false);
-  drawButton(c, MENU_BTNS[5], "Яскравість  +", false);
-  drawButton(c, MENU_BTNS[6], u.demo ? "Демо-режим: увімк." : "Демо-режим: вимк.", u.demo);
-  drawButton(c, MENU_BTNS[7], "Закрити", false);
+  uiTopBar(c, u, "Налаштування", col::TEXT);
+  c.drawFastVLine(TAB_W - 2, TOPBAR_H + 10, SCREEN_H - TOPBAR_H - 20, col::EDGE_DIM);
+  for (const Widget& w : buildMenu(u)) drawWidget(c, w);
+}
+
+MenuHit uiMenuHit(const UiCtx& u, int x, int y) {
+  MenuHit h;
+  for (const Widget& w : buildMenu(u)) {
+    if (!w.r.hit(x, y)) continue;
+    h.act = w.act;
+    h.value = w.arg;
+    switch (w.kind) {
+      case W_SLIDER:
+        h.value = sliderValue(w, x);
+        h.slider = true;
+        break;
+      case W_STEPPER:
+        if (stepBtn(w.r, -1).hit(x, y)) h.value = -1;
+        else if (stepBtn(w.r, 1).hit(x, y)) h.value = 1;
+        else h.act = MA_NONE;
+        break;
+      case W_TEXT: h.act = MA_NONE; break;
+      default: break;
+    }
+    return h;
+  }
+  return h;
+}
+
+int uiMenuSlider(const UiCtx& u, uint8_t act, int x) {
+  for (const Widget& w : buildMenu(u))
+    if (w.kind == W_SLIDER && w.act == act) return sliderValue(w, x);
+  return -1;
+}
+
+// ---------------------------------------------------------------- курс валют
+
+static String fmtRate(float v) {
+  if (isnan(v)) return "--";
+  char b[16];
+  snprintf(b, sizeof b, "%.2f", v);
+  return b;
+}
+
+void uiFx(LGFX_Sprite& c, const UiCtx& u) {
+  c.fillScreen(col::BG);
+  uiTopBar(c, u, "Курс валют", col::TEXT);
+  if (!u.fx || !u.fx->ok) {
+    useFont(c, F_TITLE);
+    c.setTextDatum(DT::middle_center);
+    c.setTextColor(col::DIM);
+    c.drawString("Завантаження курсів…", SCREEN_W / 2, SCREEN_H / 2);
+    return;
+  }
+  const FxRates& f = *u.fx;
+  static const char* const NAMES[3] = {"Долар США", "Євро", "Польський злотий"};
+  useFont(c, F_SMALL);
+  c.setTextColor(col::DIM);
+  c.setTextDatum(DT::middle_left);
+  c.drawString("Офіційний курс НБУ", 200, 62);
+  if (f.monoOk) {
+    c.setTextDatum(DT::middle_center);
+    c.drawString("monobank: купівля / продаж", 660, 62);
+  }
+  for (int i = 0; i < 3; ++i) {
+    const FxRate& r = f.r[i];
+    const int y = 78 + i * 122;
+    c.fillRoundRect(12, y, SCREEN_W - 24, 112, 14, col::PANEL);
+    useFont(c, F_BIG);
+    c.setTextDatum(DT::middle_left);
+    c.setTextColor(col::TEXT);
+    c.drawString(r.code, 30, y + 44);
+    useFont(c, F_SMALL);
+    c.setTextColor(col::DIM);
+    c.drawString(NAMES[i], 30, y + 86);
+
+    useFont(c, F_DIGITS);
+    c.setTextColor(col::WHITE);
+    c.drawString(fmtRate(r.nbu).c_str(), 190, y + 58);
+
+    if (!isnan(r.nbu) && !isnan(r.nbuPrev)) {
+      const float d = r.nbu - r.nbuPrev;
+      const bool flat = fabsf(d) < 0.005f;
+      // курс растёт — гривна дешевеет: красный
+      const uint16_t dc = flat ? col::DIM : d > 0 ? col::rgb(255, 110, 100) : col::rgb(120, 220, 130);
+      const int ax = 465, ay = y + 44;
+      if (!flat) {
+        if (d > 0) c.fillTriangle(ax, ay + 8, ax + 18, ay + 8, ax + 9, ay - 8, dc);
+        else c.fillTriangle(ax, ay - 8, ax + 18, ay - 8, ax + 9, ay + 8, dc);
+      }
+      char b[16];
+      snprintf(b, sizeof b, "%+.2f", d);
+      useFont(c, F_TITLE);
+      c.setTextColor(dc);
+      c.setTextDatum(DT::middle_left);
+      c.drawString(b, ax + 26, ay);
+      useFont(c, F_SMALL);
+      c.setTextColor(col::DIM);
+      c.drawString("за добу", ax + 26, ay + 30);
+    }
+    if (f.monoOk && !isnan(r.buy)) {
+      useFont(c, F_TITLE);
+      c.setTextColor(col::TEXT);
+      c.setTextDatum(DT::middle_center);
+      const String s = fmtRate(r.buy) + " / " + fmtRate(r.sell);
+      c.drawString(s.c_str(), 660, y + 56);
+    }
+  }
   useFont(c, F_SMALL);
   c.setTextDatum(DT::middle_center);
   c.setTextColor(col::DIM);
-  const String s = "Налаштування: http://" + u.ip + "  або  http://alarmmap.local      v" FW_VERSION;
-  c.drawString(s.c_str(), SCREEN_W / 2, 430);
-  c.drawString("Довге натискання — меню, коротке — наступний екран", SCREEN_W / 2, 455);
-}
-
-int uiMenuHit(int x, int y) {
-  for (int i = 0; i < 8; ++i)
-    if (MENU_BTNS[i].hit(x, y)) return i;
-  return -1;
+  String foot = String("Курс НБУ на ") + f.nbuDate;
+  if (f.updated) foot += "  ·  оновлено " + fmtClock(f.updated);
+  c.drawString(foot.c_str(), SCREEN_W / 2, 460);
 }
 
 int uiPanelButtonHit(int x, int y) {

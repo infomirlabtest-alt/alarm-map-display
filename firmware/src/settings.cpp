@@ -8,6 +8,11 @@ void Settings::load() {
   Preferences p;
   p.begin("amap", true);
   token = p.getString("token", token);
+  uaKey = p.getString("uakey", uaKey);
+  alertSrc = p.getUChar("src", alertSrc);
+  fallback = p.getBool("fb", fallback);
+  slides = p.getUChar("slides", slides);
+  anim = p.getBool("anim", anim);
   viewMode = p.getUChar("view", viewMode);
   locMode = p.getUChar("loc", locMode);
   manualUid = p.getUChar("uid", manualUid);
@@ -24,12 +29,19 @@ void Settings::load() {
   ignoreMask = p.getULong("ignore", ignoreMask);
   p.end();
   if (slideSec < 3) slideSec = 3;
+  if (alertSrc >= SRC_COUNT) alertSrc = SRC_AUTO;
+  if (!(slides & 15)) slides = SL_CLOCK;
 }
 
 void Settings::save() {
   Preferences p;
   p.begin("amap", false);
   p.putString("token", token);
+  p.putString("uakey", uaKey);
+  p.putUChar("src", alertSrc);
+  p.putBool("fb", fallback);
+  p.putUChar("slides", slides);
+  p.putBool("anim", anim);
   p.putUChar("view", viewMode);
   p.putUChar("loc", locMode);
   p.putUChar("uid", manualUid);

@@ -14,6 +14,7 @@
 #include "buzzer.h"
 #include "config.h"
 #include "fonts.h"
+#include "fx.h"
 #include "geo.h"
 #include "lgfx_board.h"
 #include "mapdata.h"
@@ -40,6 +41,9 @@ static constexpr uint32_t DEMO_VERSION = 0xFFFFFFFE;
 static AlertSnapshot alView;
 static uint32_t alSeen = UINT32_MAX;
 static Weather wxView;
+static FxRates fxView;
+static uint8_t primarySrc = SRC_SIREN, activeSrc = SRC_SIREN;
+static int srcHttp[SRC_COUNT] = {};
 static uint32_t geoSeen = UINT32_MAX;
 static int lastHttp = 0;
 static uint32_t alertsOkMs = 0;
@@ -53,7 +57,9 @@ static String myLabel;
 
 // --- экраны
 static Screen screen = SCR_CLOCK;
-static Screen rot[6];
+static Screen rot[8];
+static uint8_t menuPage = MP_MAIN;
+static uint8_t dragAct = MA_NONE;  // слайдер, который тянут пальцем
 static int rotN = 0, rotIdx = 0;
 static bool rotAlarm = false;
 static uint32_t slideAt = 0, modalAt = 0, infoUntil = 0;
@@ -98,17 +104,67 @@ static void locateAuto() {
   sh.weatherReq = true;
 }
 
+// --- опрос источников тревог
+static const char* const UA_BASE = "https://api.ukrainealarm.com/api/v3";
+static const char* const SIREN_BASE = "https://siren.pp.ua/api/v3";
+
+struct SrcPoll {
+  uint32_t next = 0;      // когда опрашивать
+  String lastMod;         // alerts.in.ua: If-Modified-Since
+  uint64_t idx = 0;       // ukrainealarm/siren: lastActionIndex
+  uint32_t fullAt = 0;    // когда последний раз забирали полный список
+  void reset(uint32_t now) {
+    lastMod = "";
+    idx = 0;
+    fullAt = 0;
+    next = now;
+  }
+};
+
+static uint8_t resolvePrimary(uint8_t src, const String& token, const String& key) {
+  if (src != SRC_AUTO) return src;
+  if (token.length()) return SRC_ALERTSINUA;
+  if (key.length()) return SRC_UKRAINEALARM;
+  return SRC_SIREN;
+}
+
+// Опрос одного источника. 200 — snap заполнен, 304 — без изменений, иначе ошибка.
+static int pollSource(uint8_t src, SrcPoll& p, const String& token, const String& key, AlertSnapshot& snap) {
+  if (src == SRC_ALERTSINUA) {
+    if (token.isEmpty()) return -100;
+    return fetchAlerts(token, snap, p.lastMod);
+  }
+  const char* base = src == SRC_UKRAINEALARM ? UA_BASE : SIREN_BASE;
+  const String k = src == SRC_UKRAINEALARM ? key : String();
+  if (src == SRC_UKRAINEALARM && k.isEmpty()) return -100;
+  if (!uaRegionsReady() && !uaFetchRegions(base, k)) return -3;
+  uint64_t idx = 0;
+  const int sc = uaFetchStatus(base, k, idx);
+  if (sc != 200) return sc;
+  // полный список — при изменении индекса и для страховки раз в 5 минут
+  if (idx == p.idx && p.fullAt && millis() - p.fullAt < 300000) return 304;
+  const int code = uaFetchAlerts(base, k, snap);
+  if (code == 200) {
+    p.idx = idx;
+    p.fullAt = millis();
+  }
+  return code;
+}
+
 static void netTask(void*) {
-  String lastMod, prevToken;
-  uint32_t nextAlerts = 0, nextWeather = 0, nextGeo = 0;
+  SrcPoll poll[SRC_COUNT];
+  String prevToken, prevKey;
+  uint8_t prevPrimary = 255, prevActive = 255;
+  uint32_t nextWeather = 0, nextGeo = 0, nextFx = 0;
   for (;;) {
     if (WiFi.status() != WL_CONNECTED) {
       vTaskDelay(pdMS_TO_TICKS(1000));
       continue;
     }
     const uint32_t now = millis();
-    bool reloc, autoLoc, geoOk;
-    String token;
+    bool reloc, autoLoc, geoOk, fallback, wantFx;
+    uint8_t srcSel;
+    String token, key;
     {
       ShLock l;
       reloc = sh.relocateReq;
@@ -116,41 +172,71 @@ static void netTask(void*) {
       autoLoc = sh.autoLoc;
       geoOk = sh.geoOk;
       token = sh.token;
+      key = sh.uaKey;
+      srcSel = sh.alertSrc;
+      fallback = sh.fallback;
+      wantFx = sh.wantFx;
     }
     if (autoLoc && (reloc || (!geoOk && due(now, nextGeo)))) {
       nextGeo = now + GEO_RETRY_MS;
       locateAuto();
     }
 
-    if (token != prevToken) {
-      prevToken = token;
-      lastMod = "";
-      nextAlerts = now;
-    }
-    if (due(now, nextAlerts)) {
-      nextAlerts = now + ALERTS_POLL_MS;
-      if (token.isEmpty()) {
-        ShLock l;
-        sh.lastHttp = -100;
-      } else {
-        AlertSnapshot snap;
-        const int code = fetchAlerts(token, snap, lastMod);
-        ShLock l;
-        sh.lastHttp = code;
-        if (code == 200) {
-          snap.version = sh.alerts.version + 1;
-          sh.alerts = std::move(snap);
-          sh.alertsOkMs = millis();
-        } else if (code == 304) {
-          sh.alertsOkMs = millis();
-        } else if (code == 429) {
-          nextAlerts = millis() + 60000;
-        } else if (code == 401 || code == 403) {
-          nextAlerts = millis() + 300000;
-        }
+    // ---- тревоги
+    const uint8_t primary = resolvePrimary(srcSel, token, key);
+    if (token != prevToken) poll[SRC_ALERTSINUA].reset(now);
+    if (key != prevKey) poll[SRC_UKRAINEALARM].reset(now);
+    prevToken = token;
+    prevKey = key;
+    if (primary != prevPrimary) poll[primary].reset(now);
+    prevPrimary = primary;
+
+    auto runPoll = [&](uint8_t src, bool publish) {
+      if (!due(millis(), poll[src].next)) return;
+      poll[src].next = millis() + ALERTS_POLL_MS;
+      AlertSnapshot snap;
+      const int code = pollSource(src, poll[src], token, key, snap);
+      if (code == 429) poll[src].next = millis() + 60000;
+      else if (code == 401 || code == 403 || code == -100) poll[src].next = millis() + 300000;
+      ShLock l;
+      sh.src[src].http = code;
+      if (code == 200 || code == 304) sh.src[src].okMs = millis();
+      if (publish && code == 200) {
+        snap.source = src;
+        snap.version = sh.alerts.version + 1;
+        sh.alerts = std::move(snap);
       }
+    };
+
+    // основной источник: его свежие данные публикуются всегда
+    runPoll(primary, true);
+    int primaryHttp;
+    {
+      ShLock l;
+      primaryHttp = sh.src[primary].http;
+    }
+    // резерв: основной не отвечает (или нет токена) — берём siren.pp.ua
+    const bool primaryBad = primaryHttp != 0 && primaryHttp != 200 && primaryHttp != 304;
+    const bool useFb = (fallback || srcSel == SRC_AUTO) && primary != SRC_SIREN && primaryBad;
+    const uint8_t active = useFb ? SRC_SIREN : primary;
+    if (active != prevActive && useFb) {
+      poll[SRC_SIREN].reset(now);  // сразу полный список из резерва
+      // основной после восстановления должен отдать полный список, а не «304 без изменений»
+      poll[primary].lastMod = "";
+      poll[primary].idx = 0;
+      poll[primary].fullAt = 0;
+    }
+    prevActive = active;
+    if (useFb) runPoll(SRC_SIREN, true);
+    {
+      ShLock l;
+      sh.primary = primary;
+      sh.active = active;
+      sh.lastHttp = sh.src[primary].http;
+      sh.alertsOkMs = sh.src[active].okMs;
     }
 
+    // ---- погода
     float lat, lon;
     bool wreq;
     {
@@ -171,8 +257,33 @@ static void netTask(void*) {
         nextWeather = millis() + 60000;
       }
     }
+
+    // ---- курсы валют
+    if (wantFx && due(now, nextFx)) {
+      FxRates fx;
+      {
+        ShLock l;
+        fx = sh.fx;
+      }
+      if (fetchFx(fx)) {
+        ShLock l;
+        sh.fx = fx;
+        nextFx = millis() + FX_POLL_MS;
+      } else {
+        nextFx = millis() + 120000;
+      }
+    }
     vTaskDelay(pdMS_TO_TICKS(200));
   }
+}
+
+static void syncSourceSettings() {
+  ShLock l;
+  sh.token = settings.token;
+  sh.uaKey = settings.uaKey;
+  sh.alertSrc = settings.alertSrc;
+  sh.fallback = settings.fallback;
+  sh.wantFx = settings.slides & SL_FX;
 }
 
 // ============================================================ локация
@@ -330,12 +441,15 @@ static void setRotation(bool alarm) {
   } else if (alarm) {
     rot[rotN++] = SCR_MAP_UA;
     rot[rotN++] = SCR_MAP_UA;
-    rot[rotN++] = SCR_CLOCK;
-    rot[rotN++] = SCR_WEATHER;
+    if (settings.slides & SL_CLOCK) rot[rotN++] = SCR_CLOCK;
+    if (settings.slides & SL_WEATHER) rot[rotN++] = SCR_WEATHER;
+    if (settings.slides & SL_FX) rot[rotN++] = SCR_FX;
   } else {
-    rot[rotN++] = SCR_CLOCK;
-    rot[rotN++] = SCR_WEATHER;
-    rot[rotN++] = SCR_MAP_UA;
+    if (settings.slides & SL_CLOCK) rot[rotN++] = SCR_CLOCK;
+    if (settings.slides & SL_WEATHER) rot[rotN++] = SCR_WEATHER;
+    if (settings.slides & SL_MAP) rot[rotN++] = SCR_MAP_UA;
+    if (settings.slides & SL_FX) rot[rotN++] = SCR_FX;
+    if (!rotN) rot[rotN++] = SCR_CLOCK;
   }
   rotIdx = 0;
   rotAlarm = alarm;
@@ -432,10 +546,109 @@ static bool wakeIfDim() {
   return true;
 }
 
+static UiCtx makeCtx();
+static void render();
+
 static void onLongPress() {
+  if (screen == SCR_MENU) return;
   if (wakeIfDim()) return;
+  menuPage = MP_MAIN;
   screen = SCR_MENU;
   modalAt = millis();
+  dirty = true;
+}
+
+static const uint8_t SLIDE_STEPS[] = {3, 5, 7, 10, 15, 20, 30, 45, 60, 90, 120};
+
+static void menuAction(const MenuHit& h) {
+  switch (h.act) {
+    case MA_PAGE: menuPage = h.value; break;
+    case MA_CLOSE: closeModal(); break;
+    case MA_VIEW:
+      settings.viewMode = h.value;
+      settings.save();
+      setRotation(computeAlarm(alView));
+      break;
+    case MA_PICKLOC: screen = SCR_PICK_OBLAST; break;
+    case MA_AUTOLOC:
+      settings.locMode = LOC_AUTO;
+      settings.save();
+      applyLocationSettings();
+      break;
+    case MA_DEMO:
+      settings.demo = !settings.demo;
+      settings.save();
+      alSeen = UINT32_MAX;  // перечитать данные
+      haveData = false;
+      break;
+    case MA_BR_DAY:  // слайдеры: применяются сразу, сохраняются, когда палец отпущен
+      settings.brightness = max(5, h.value);
+      tft.setBrightness(settings.brightness);
+      break;
+    case MA_BR_NIGHT:
+      settings.nightBrightness = h.value;
+      tft.setBrightness(max(3, h.value));  // показать, как будет ночью
+      break;
+    case MA_VOL: settings.volume = h.value; break;
+    case MA_NIGHT_FROM:
+      settings.nightFrom = (settings.nightFrom + h.value + 24) % 24;
+      settings.save();
+      applyBrightness(true);
+      break;
+    case MA_NIGHT_TO:
+      settings.nightTo = (settings.nightTo + h.value + 24) % 24;
+      settings.save();
+      applyBrightness(true);
+      break;
+    case MA_SLIDE_SEC: {
+      const int n = sizeof SLIDE_STEPS;
+      int i = 0;
+      while (i < n - 1 && SLIDE_STEPS[i] < settings.slideSec) ++i;
+      if (h.value > 0 && SLIDE_STEPS[i] <= settings.slideSec) i = min(i + 1, n - 1);
+      else if (h.value < 0) i = max(i - 1, 0);
+      settings.slideSec = SLIDE_STEPS[i];
+      settings.save();
+      break;
+    }
+    case MA_ANIM:
+      settings.anim = !settings.anim;
+      settings.save();
+      break;
+    case MA_SOUND:
+      settings.buzzer = !settings.buzzer;
+      settings.save();
+      if (settings.buzzer) buzzerPlay(BEEP_CLEAR);
+      break;
+    case MA_TEST_ALERT: audioPlay(SND_URGENT); break;
+    case MA_TEST_CLEAR: audioPlay(SND_CLEAR); break;
+    case MA_SRC:
+      settings.alertSrc = h.value;
+      settings.save();
+      syncSourceSettings();
+      break;
+    case MA_FALLBACK:
+      settings.fallback = !settings.fallback;
+      settings.save();
+      syncSourceSettings();
+      break;
+    case MA_SLIDE_BIT: {
+      const uint8_t mask = settings.slides ^ h.value;
+      if (!(mask & 15)) break;  // хотя бы один слайд
+      settings.slides = mask;
+      settings.save();
+      syncSourceSettings();  // курсы валют грузятся, только если слайд включён
+      setRotation(computeAlarm(alView));
+      break;
+    }
+    default: break;
+  }
+  dirty = true;
+}
+
+static void menuSliderRelease(uint8_t act) {
+  settings.save();
+  if (act == MA_VOL) audioPlay(SND_BEEP);
+  else applyBrightness(true);
   dirty = true;
 }
 
@@ -445,44 +658,11 @@ static void onTap(int x, int y) {
   modalAt = millis();
   dirty = true;
   switch (screen) {
-    case SCR_MENU:
-      switch (uiMenuHit(x, y)) {
-        case 0:
-          settings.viewMode = settings.viewMode == VIEW_LOCAL ? VIEW_UKRAINE : VIEW_LOCAL;
-          settings.save();
-          setRotation(computeAlarm(alView));
-          break;
-        case 1:
-          screen = SCR_PICK_OBLAST;
-          break;
-        case 2:
-          settings.locMode = LOC_AUTO;
-          settings.save();
-          applyLocationSettings();
-          closeModal();
-          break;
-        case 3:
-          settings.buzzer = !settings.buzzer;
-          settings.save();
-          if (settings.buzzer) buzzerPlay(BEEP_CLEAR);
-          break;
-        case 4:
-        case 5:
-          settings.brightness = constrain((int)settings.brightness + (uiMenuHit(x, y) == 5 ? 25 : -25), 5, 255);
-          settings.save();
-          applyBrightness(true);
-          break;
-        case 6:
-          settings.demo = !settings.demo;
-          settings.save();
-          alSeen = UINT32_MAX;  // перечитать данные
-          haveData = false;
-          break;
-        case 7:
-          closeModal();
-          break;
-      }
+    case SCR_MENU: {
+      const MenuHit h = uiMenuHit(makeCtx(), x, y);
+      if (!h.slider) menuAction(h);
       break;
+    }
 
     case SCR_PICK_OBLAST:
       if (x >= PANEL_X) {
@@ -553,6 +733,24 @@ static void handleTouch() {
       downAt = millis();
       dx = tp.x;
       dy = tp.y;
+      if (screen == SCR_MENU) {
+        const MenuHit h = uiMenuHit(makeCtx(), tp.x, tp.y);
+        if (h.slider) {
+          dragAct = h.act;
+          modalAt = millis();
+          menuAction(h);
+        }
+      }
+    } else if (dragAct) {
+      static uint32_t lastDrag = 0;
+      if (millis() - lastDrag > 25) {
+        lastDrag = millis();
+        MenuHit h;
+        h.act = dragAct;
+        h.value = uiMenuSlider(makeCtx(), dragAct, tp.x);
+        h.slider = true;
+        if (h.value >= 0) menuAction(h);
+      }
     } else if (!longFired && millis() - downAt > 1000) {
       longFired = true;
       onLongPress();
@@ -561,7 +759,12 @@ static void handleTouch() {
   }
   if (down) {
     down = false;
-    if (!longFired && millis() - downAt > 30) onTap(dx, dy);
+    if (dragAct) {
+      menuSliderRelease(dragAct);
+      dragAct = MA_NONE;
+    } else if (!longFired && millis() - downAt > 30) {
+      onTap(dx, dy);
+    }
   }
 }
 
@@ -586,8 +789,15 @@ static void syncData() {
       myLon = sh.lon;
       newGeo = true;
     }
+    if (sh.fx.updated != fxView.updated) {
+      fxView = sh.fx;
+      if (screen == SCR_FX) dirty = true;
+    }
     lastHttp = sh.lastHttp;
     alertsOkMs = sh.alertsOkMs;
+    primarySrc = sh.primary;
+    activeSrc = sh.active;
+    for (int i = 0; i < SRC_COUNT; ++i) srcHttp[i] = sh.src[i].http;
   }
   if (newGeo) {
     resolveLocation();
@@ -608,18 +818,22 @@ static void syncData() {
 static String alertError() {
   if (settings.demo) return "";
   const String ip = WiFi.localIP().toString();
-  switch (lastHttp) {
-    case -100: return "Додайте токен alerts.in.ua: http://" + ip;
-    case 401: return "Невірний токен alerts.in.ua";
-    case 403: return "alerts.in.ua: доступ заборонено";
-    case 429: return "alerts.in.ua: забагато запитів";
+  const String name = srcName(activeSrc);
+  const int code = activeSrc == primarySrc ? lastHttp : srcHttp[activeSrc];
+  switch (code) {
+    case -100:
+      return activeSrc == SRC_UKRAINEALARM ? "Додайте ключ ukrainealarm.com: http://" + ip
+                                           : "Додайте токен alerts.in.ua: http://" + ip;
+    case 401: return name + ": невірний токен";
+    case 403: return name + ": доступ заборонено";
+    case 429: return name + ": забагато запитів";
     default: break;
   }
-  if (alertsOkMs && millis() - alertsOkMs > ALERTS_STALE_MS) return "Немає зв'язку з alerts.in.ua";
+  if (alertsOkMs && millis() - alertsOkMs > ALERTS_STALE_MS) return "Немає зв'язку з " + name;
   return "";
 }
 
-static void render() {
+static UiCtx makeCtx() {
   UiCtx u;
   u.al = &alView;
   u.wx = &wxView;
@@ -644,6 +858,31 @@ static void render() {
   u.ip = WiFi.localIP().toString();
   u.alertError = alertError();
   u.stale = !settings.demo && alertsOkMs && millis() - alertsOkMs > ALERTS_STALE_MS;
+  u.fx = &fxView;
+  u.audio = audioAvailable();
+  u.menuPage = menuPage;
+  u.primarySrc = primarySrc;
+  u.activeSrc = activeSrc;
+  for (int i = 0; i < SRC_COUNT; ++i) u.srcHttp[i] = srcHttp[i];
+  u.hasToken = settings.token.length() > 0;
+  u.hasKey = settings.uaKey.length() > 0;
+  return u;
+}
+
+// Новый экран «наезжает» справа поверх старого (~0.3 с)
+static void pushAnimated() {
+  const uint32_t t0 = millis(), dur = 320;
+  for (;;) {
+    const float t = (millis() - t0) / (float)dur;
+    if (t >= 1) break;
+    const float e = 1 - (1 - t) * (1 - t) * (1 - t);
+    canvas.pushSprite((int)(SCREEN_W * (1 - e)), 0);
+  }
+  canvas.pushSprite(0, 0);
+}
+
+static void render() {
+  const UiCtx u = makeCtx();
 
   switch (screen) {
     case SCR_CLOCK: uiClock(canvas, u); break;
@@ -653,12 +892,19 @@ static void render() {
       if (localMap.ok()) uiLocal(canvas, u, localMap, false);
       else uiUkraine(canvas, u, false);
       break;
+    case SCR_FX: uiFx(canvas, u); break;
     case SCR_MENU: uiMenu(canvas, u); break;
     case SCR_PICK_OBLAST: uiUkraine(canvas, u, true); break;
     case SCR_PICK_POINT: uiLocal(canvas, u, pickMap, true); break;
     case SCR_INFO: uiInfo(canvas, infoTitle, infoText, infoBg); break;
   }
-  canvas.pushSprite(0, 0);
+  static Screen shown = SCR_INFO;
+  static bool shownOk = false;
+  const bool anim = settings.anim && shownOk && screen != shown && !isModal(screen) && !isModal(shown);
+  shown = screen;
+  shownOk = true;
+  if (anim) pushAnimated();
+  else canvas.pushSprite(0, 0);
 }
 
 static void onWebChange(uint8_t flags) { pendingWeb |= flags; }
@@ -669,7 +915,7 @@ void setup() {
   Serial.begin(115200);
   sh.mtx = xSemaphoreCreateMutex();
   settings.load();
-  sh.token = settings.token;
+  syncSourceSettings();
   buzzerBegin();
   if (!audioBegin()) log_w("audio disabled");
 
@@ -718,7 +964,7 @@ void setup() {
     settings.token = pToken.getValue();
     settings.token.trim();
     settings.save();
-    sh.token = settings.token;
+    syncSourceSettings();
   }
   WiFi.setAutoReconnect(true);
 
@@ -745,10 +991,8 @@ void loop() {
   if (pendingWeb) {
     const uint8_t f = pendingWeb;
     pendingWeb = 0;
-    if (f & WEB_TOKEN) {
-      ShLock l;
-      sh.token = settings.token;
-    }
+    syncSourceSettings();
+    setRotation(computeAlarm(alView));
     if (f & WEB_LOCATION) applyLocationSettings();
     alSeen = UINT32_MAX;
     haveData = false;
