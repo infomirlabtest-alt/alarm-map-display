@@ -13,3 +13,6 @@ enum WebChange : uint8_t {
 // Веб-настройки: http://<ip>/ или http://alarmmap.local/
 void webBegin(const MapData* ua, void (*onChange)(uint8_t flags));
 void webLoop();
+
+class WebServer;
+WebServer& webServer();  // для дополнительных обработчиков (снимок экрана)

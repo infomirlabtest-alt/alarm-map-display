@@ -7,6 +7,7 @@
 #include <ESPmDNS.h>
 #include <LittleFS.h>
 #include <WiFi.h>
+#include <WebServer.h>
 #include <WiFiManager.h>
 
 #include "alerts.h"
@@ -721,12 +722,24 @@ static void onTap(int x, int y) {
   }
 }
 
+// Имитация касания из веб-интерфейса: POST /api/touch?x=..&y=..&ms=.. (проверка интерфейса удалённо)
+static int simX = 0, simY = 0;
+static uint32_t simUntil = 0;
+
 static void handleTouch() {
   static bool down = false, longFired = false;
   static uint32_t downAt = 0;
   static int dx = 0, dy = 0;
   lgfx::touch_point_t tp;
-  if (tft.getTouch(&tp, 1) > 0) {
+  bool touched = tft.getTouch(&tp, 1) > 0;
+  if (!touched && simUntil && !due(millis(), simUntil)) {
+    touched = true;
+    tp.x = simX;
+    tp.y = simY;
+  } else if (simUntil && due(millis(), simUntil)) {
+    simUntil = 0;
+  }
+  if (touched) {
     if (!down) {
       down = true;
       longFired = false;
@@ -909,6 +922,38 @@ static void render() {
 
 static void onWebChange(uint8_t flags) { pendingWeb |= flags; }
 
+// GET /screenshot.bmp — текущий кадр (BMP 16 бит, 565), чтобы проверить интерфейс без камеры
+static void handleScreenshot() {
+  WebServer& srv = webServer();
+  const uint32_t rowBytes = SCREEN_W * 2, img = rowBytes * SCREEN_H, off = 14 + 40 + 12;
+  uint8_t h[off] = {};
+  auto le32 = [&](int p, uint32_t v) { memcpy(h + p, &v, 4); };
+  h[0] = 'B';
+  h[1] = 'M';
+  le32(2, off + img);
+  le32(10, off);
+  le32(14, 40);
+  le32(18, SCREEN_W);
+  le32(22, (uint32_t)SCREEN_H);
+  h[26] = 1;
+  h[28] = 16;
+  le32(30, 3);  // BI_BITFIELDS
+  le32(34, img);
+  le32(54, 0xF800);
+  le32(58, 0x07E0);
+  le32(62, 0x001F);
+  srv.setContentLength(off + img);
+  srv.send(200, "image/bmp", "");
+  srv.sendContent((const char*)h, off);
+  const uint16_t* buf = (const uint16_t*)canvas.getBuffer();
+  static uint16_t row[SCREEN_W];
+  for (int y = SCREEN_H - 1; y >= 0; --y) {  // BMP хранит строки снизу вверх
+    const uint16_t* src = buf + (size_t)y * SCREEN_W;
+    for (int x = 0; x < SCREEN_W; ++x) row[x] = __builtin_bswap16(src[x]);  // спрайт хранит 565 big-endian
+    srv.sendContent((const char*)row, rowBytes);
+  }
+}
+
 // ============================================================ setup / loop
 
 void setup() {
@@ -971,6 +1016,14 @@ void setup() {
   configTzTime(TZ_INFO, "pool.ntp.org", "time.google.com", "ua.pool.ntp.org");
   if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
   webBegin(&uaMap, onWebChange);
+  webServer().on("/screenshot.bmp", HTTP_GET, handleScreenshot);
+  webServer().on("/api/touch", HTTP_POST, [] {
+    WebServer& s = webServer();
+    simX = constrain(s.arg("x").toInt(), 0, SCREEN_W - 1);
+    simY = constrain(s.arg("y").toInt(), 0, SCREEN_H - 1);
+    simUntil = millis() + constrain(s.hasArg("ms") ? s.arg("ms").toInt() : 100, 40, 3000);
+    s.send(200, "text/plain", "ok");
+  });
   log_i("ready: http://%s/", WiFi.localIP().toString().c_str());
 
   if (dataMissing) return;  // остаётся только веб для загрузки littlefs.bin

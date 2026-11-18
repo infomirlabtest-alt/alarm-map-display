@@ -442,14 +442,18 @@ void uiUkraine(LGFX_Sprite& c, const UiCtx& u, bool pick) {
         continue;
       }
       c.fillCircle(x + 15, y, 5, oblastColor(al, uid));
-      c.setTextDatum(DT::middle_left);
-      c.setTextColor(col::TEXT);
-      c.drawString(m[i].shortName.c_str(), x + 26, y);
+      int nameW = PANEL_W - 26 - 8;
       if (const KindInfo* k = topKind(al.kinds[uid])) {
         c.setTextDatum(DT::middle_right);
         c.setTextColor(kindColor(k));
         c.drawString(k->abbr, x + PANEL_W - 8, y);
+        nameW -= c.textWidth(k->abbr) + 6;
       }
+      c.setClipRect(x + 26, y - 12, nameW, 24);  // длинное название не наезжает на значок угрозы
+      c.setTextDatum(DT::middle_left);
+      c.setTextColor(col::TEXT);
+      c.drawString(m[i].shortName.c_str(), x + 26, y);
+      c.clearClipRect();
       y += 20;
     }
     if (hidden) {
@@ -723,7 +727,7 @@ std::vector<Widget> buildMenu(const UiCtx& u) {
         if (s != SRC_AUTO && s == u.activeSrc) t += "  ·  ЗАРАЗ";
         r.text = t;
       }
-      add(row(4), W_TOGGLE, MA_FALLBACK, "Резерв siren.pp.ua, якщо основне не відповідає").on = settings.fallback;
+      add(row(4), W_TOGGLE, MA_FALLBACK, "Резерв siren.pp.ua при збої основного").on = settings.fallback;
       add(row(5), W_TEXT, MA_NONE, "Токен alerts.in.ua і ключ ukrainealarm.com вводяться у веб-налаштуваннях.");
       break;
     }
@@ -741,7 +745,7 @@ std::vector<Widget> buildMenu(const UiCtx& u) {
 }
 
 // кнопки степпера «−» и «+» справа
-Rect stepBtn(const Rect& r, int dir) { return {r.x + r.w - (dir < 0 ? 196 : 66), r.y + 8, 58, r.h - 16}; }
+Rect stepBtn(const Rect& r, int dir) { return {r.x + r.w - (dir < 0 ? 240 : 66), r.y + 8, 58, r.h - 16}; }
 Rect sliderTrack(const Rect& r) { return {r.x + 20, r.y + 44, r.w - 40, 8}; }
 
 int sliderValue(const Widget& w, int x) {
@@ -805,7 +809,7 @@ void drawWidget(LGFX_Sprite& c, const Widget& w) {
       useFont(c, F_TITLE);
       c.setTextDatum(DT::middle_center);
       c.setTextColor(col::TEXT);
-      c.drawString(w.text.c_str(), r.x + r.w - 102, r.y + r.h / 2);
+      c.drawString(w.text.c_str(), r.x + r.w - 124, r.y + r.h / 2);
       break;
     }
     case W_RADIO: {

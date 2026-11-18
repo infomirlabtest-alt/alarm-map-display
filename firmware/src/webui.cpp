@@ -324,3 +324,5 @@ void webBegin(const MapData* ua, void (*onChange)(uint8_t)) {
 }
 
 void webLoop() { server.handleClient(); }
+
+WebServer& webServer() { return server; }
