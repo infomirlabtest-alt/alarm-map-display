@@ -1,4 +1,14 @@
 #pragma once
+
+#ifndef TOUCH_X_MAX
+#if defined(BOARD_SUNTON_8048S043)
+#define TOUCH_X_MAX 479
+#define TOUCH_Y_MAX 271
+#else
+#define TOUCH_X_MAX 799
+#define TOUCH_Y_MAX 479
+#endif
+#endif
 // Конфигурация LovyanGFX для плат Sunton ESP32-8048S0xxC (ESP32-S3 + RGB 800x480 + GT911)
 
 #define LGFX_USE_V1
@@ -87,9 +97,10 @@ class LGFX : public lgfx::LGFX_Device {
     {
       auto cfg = _touch.config();
       cfg.x_min = 0;
-      cfg.x_max = 799;
+      // GT911 на плате 8048S043 (PCB «ESP32-4827S043») прошит под 480x272 и отдаёт координаты в этой сетке
+      cfg.x_max = TOUCH_X_MAX;
       cfg.y_min = 0;
-      cfg.y_max = 479;
+      cfg.y_max = TOUCH_Y_MAX;
       cfg.pin_int = -1;
       cfg.pin_rst = 38;
       cfg.bus_shared = false;
