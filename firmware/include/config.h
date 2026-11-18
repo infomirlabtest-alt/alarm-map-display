@@ -29,4 +29,7 @@ constexpr const char* TZ_INFO = "EET-2EEST,M3.5.0/3,M10.5.0/4";  // Europe/Kyiv
 constexpr const char* HOSTNAME = "alarmmap";
 constexpr const char* AP_NAME = "AlarmMap-Setup";
 
+// Подсветка ниже ~20% на этой панели гаснет совсем — днём не опускаем ниже
+constexpr uint8_t BRIGHT_MIN_DAY = 60;
+
 constexpr int MAX_UID = 32;  // UID областей alerts.in.ua: 3..31

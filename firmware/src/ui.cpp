@@ -693,7 +693,7 @@ std::vector<Widget> buildMenu(const UiCtx& u) {
     }
     case MP_SCREEN: {
       Widget& d = add(row(0), W_SLIDER, MA_BR_DAY, "Яскравість вдень");
-      d.vmin = 5, d.vmax = 255, d.val = settings.brightness, d.text = pct(settings.brightness);
+      d.vmin = BRIGHT_MIN_DAY, d.vmax = 255, d.val = settings.brightness, d.text = pct(settings.brightness);
       Widget& n = add(row(1), W_SLIDER, MA_BR_NIGHT, "Яскравість вночі");
       n.vmin = 0, n.vmax = 255, n.val = settings.nightBrightness, n.text = pct(settings.nightBrightness);
       add(row(2), W_STEPPER, MA_NIGHT_FROM, "Ніч починається").text = hh(settings.nightFrom);

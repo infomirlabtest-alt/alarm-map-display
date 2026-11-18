@@ -130,7 +130,7 @@ static void handleRoot() {
        "карті».</p></fieldset>";
 
   h += "<fieldset><legend>Екран і звук</legend><div class=row>";
-  h += "<label>Яскравість вдень<input type=number min=5 max=255 name=br value=" + String(settings.brightness) + "></label>";
+  h += "<label>Яскравість вдень<input type=number min=60 max=255 name=br value=" + String(settings.brightness) + "></label>";
   h += "<label>Яскравість вночі<input type=number min=0 max=255 name=nbr value=" + String(settings.nightBrightness) + "></label></div>";
   h += "<div class=row><label>Ніч з, год<input type=number min=0 max=23 name=nfrom value=" + String(settings.nightFrom) + "></label>";
   h += "<label>Ніч до, год<input type=number min=0 max=23 name=nto value=" + String(settings.nightTo) + "></label></div>";
@@ -215,7 +215,7 @@ static void handleSave() {
     settings.locMode = LOC_AUTO;  // некорректные координаты
   }
 
-  settings.brightness = constrain(server.arg("br").toInt(), 5, 255);
+  settings.brightness = constrain(server.arg("br").toInt(), BRIGHT_MIN_DAY, 255);
   settings.nightBrightness = constrain(server.arg("nbr").toInt(), 0, 255);
   settings.nightFrom = constrain(server.arg("nfrom").toInt(), 0, 23);
   settings.nightTo = constrain(server.arg("nto").toInt(), 0, 23);

@@ -2,6 +2,8 @@
 
 #include <Preferences.h>
 
+#include "config.h"
+
 Settings settings;
 
 void Settings::load() {
@@ -29,6 +31,7 @@ void Settings::load() {
   ignoreMask = p.getULong("ignore", ignoreMask);
   p.end();
   if (slideSec < 3) slideSec = 3;
+  if (brightness < BRIGHT_MIN_DAY) brightness = BRIGHT_MIN_DAY;
   if (alertSrc >= SRC_COUNT) alertSrc = SRC_AUTO;
   if (!(slides & 15)) slides = SL_CLOCK;
 }

@@ -60,7 +60,8 @@ static String myLabel;
 static Screen screen = SCR_CLOCK;
 static Screen rot[8];
 static uint8_t menuPage = MP_MAIN;
-static uint8_t dragAct = MA_NONE;  // слайдер, который тянут пальцем
+static uint8_t dragAct = MA_NONE;
+static int dragLastX = 0;  // слайдер, который тянут пальцем
 static int rotN = 0, rotIdx = 0;
 static bool rotAlarm = false;
 static uint32_t slideAt = 0, modalAt = 0, infoUntil = 0;
@@ -583,7 +584,7 @@ static void menuAction(const MenuHit& h) {
       haveData = false;
       break;
     case MA_BR_DAY:  // слайдеры: применяются сразу, сохраняются, когда палец отпущен
-      settings.brightness = max(5, h.value);
+      settings.brightness = max<int>(BRIGHT_MIN_DAY, h.value);
       tft.setBrightness(settings.brightness);
       break;
     case MA_BR_NIGHT:
@@ -750,6 +751,7 @@ static void handleTouch() {
         const MenuHit h = uiMenuHit(makeCtx(), tp.x, tp.y);
         if (h.slider) {
           dragAct = h.act;
+          dragLastX = tp.x;
           modalAt = millis();
           menuAction(h);
         }
@@ -762,7 +764,9 @@ static void handleTouch() {
         h.act = dragAct;
         h.value = uiMenuSlider(makeCtx(), dragAct, tp.x);
         h.slider = true;
-        if (h.value >= 0) menuAction(h);
+        // GT911 при отпускании иногда отдаёт случайную точку — резкий скачок не считаем движением
+        if (abs(tp.x - dragLastX) < 160 && h.value >= 0) menuAction(h);
+        dragLastX = tp.x;
       }
     } else if (!longFired && millis() - downAt > 1000) {
       longFired = true;
