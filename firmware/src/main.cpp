@@ -724,64 +724,117 @@ static void onTap(int x, int y) {
 }
 
 // Имитация касания из веб-интерфейса: POST /api/touch?x=..&y=..&ms=.. (проверка интерфейса удалённо)
-static int simX = 0, simY = 0;
-static uint32_t simUntil = 0;
+static volatile int simX = 0, simY = 0;
+// диагностика: время отрисовки и касания
+static uint32_t diagRenderLast = 0, diagRenderMax = 0, diagTouchDowns = 0, diagTaps = 0, diagShort = 0;
+static String diagLog;
+static volatile uint32_t simUntil = 0;
+
+// Тач опрашивается отдельной задачей каждые 10 мс: отрисовка кадра занимает 100–500 мс,
+// и если опрашивать из loop(), короткие касания теряются. События копятся в очереди.
+enum TouchEvType : uint8_t { TE_DOWN, TE_MOVE, TE_UP };
+struct TouchEv {
+  uint8_t type;
+  int16_t x, y;
+  uint32_t t;
+};
+static QueueHandle_t touchQ = nullptr;
+
+static void touchTask(void*) {
+  bool down = false;
+  uint32_t lastSeen = 0;
+  int lx = 0, ly = 0;
+  for (;;) {
+    lgfx::touch_point_t tp;
+    bool touched = tft.getTouch(&tp, 1) > 0;
+    if (!touched && simUntil && !due(millis(), simUntil)) {
+      touched = true;
+      tp.x = simX;
+      tp.y = simY;
+    } else if (simUntil && due(millis(), simUntil)) {
+      simUntil = 0;
+    }
+    const uint32_t now = millis();
+    TouchEv e;
+    if (touched) {
+      lastSeen = now;
+      if (!down) {
+        down = true;
+        e = {TE_DOWN, (int16_t)tp.x, (int16_t)tp.y, now};
+        xQueueSend(touchQ, &e, 0);
+      } else if (abs(tp.x - lx) > 2 || abs(tp.y - ly) > 2) {
+        e = {TE_MOVE, (int16_t)tp.x, (int16_t)tp.y, now};
+        xQueueSend(touchQ, &e, 0);
+      }
+      lx = tp.x;
+      ly = tp.y;
+    } else if (down && now - lastSeen > 50) {  // GT911 иногда «моргает» посреди касания
+      down = false;
+      e = {TE_UP, (int16_t)lx, (int16_t)ly, lastSeen};
+      xQueueSend(touchQ, &e, 0);
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+}
 
 static void handleTouch() {
   static bool down = false, longFired = false;
   static uint32_t downAt = 0;
   static int dx = 0, dy = 0;
-  lgfx::touch_point_t tp;
-  bool touched = tft.getTouch(&tp, 1) > 0;
-  if (!touched && simUntil && !due(millis(), simUntil)) {
-    touched = true;
-    tp.x = simX;
-    tp.y = simY;
-  } else if (simUntil && due(millis(), simUntil)) {
-    simUntil = 0;
-  }
-  if (touched) {
-    if (!down) {
-      down = true;
-      longFired = false;
-      downAt = millis();
-      dx = tp.x;
-      dy = tp.y;
-      if (screen == SCR_MENU) {
-        const MenuHit h = uiMenuHit(makeCtx(), tp.x, tp.y);
-        if (h.slider) {
-          dragAct = h.act;
-          dragLastX = tp.x;
-          modalAt = millis();
-          menuAction(h);
+  TouchEv e;
+  while (touchQ && xQueueReceive(touchQ, &e, 0) == pdTRUE) {
+    switch (e.type) {
+      case TE_DOWN:
+        ++diagTouchDowns;
+        down = true;
+        longFired = false;
+        downAt = e.t;
+        dx = e.x;
+        dy = e.y;
+        if (screen == SCR_MENU) {
+          const MenuHit h = uiMenuHit(makeCtx(), e.x, e.y);
+          if (h.slider) {
+            dragAct = h.act;
+            dragLastX = e.x;
+            modalAt = millis();
+            menuAction(h);
+          }
         }
+        break;
+      case TE_MOVE:
+        if (dragAct) {
+          MenuHit h;
+          h.act = dragAct;
+          h.value = uiMenuSlider(makeCtx(), dragAct, e.x);
+          h.slider = true;
+          // при отпускании GT911 иногда отдаёт случайную точку — резкий скачок не считаем движением
+          if (abs(e.x - dragLastX) < 160 && h.value >= 0) menuAction(h);
+          dragLastX = e.x;
+        }
+        break;
+      case TE_UP: {
+        if (!down) break;
+        down = false;
+        const uint32_t dur = e.t - downAt;
+        if (dragAct) {
+          menuSliderRelease(dragAct);
+          dragAct = MA_NONE;
+        } else if (!longFired && dur > 1000) {
+          longFired = true;  // касание целиком прошло, пока рисовался кадр
+          onLongPress();
+        } else if (!longFired) {
+          ++diagTaps;
+          onTap(dx, dy);
+        }
+        diagLog += String(dx) + "," + String(dy) + ":" + String(dur) + " ";
+        if (diagLog.length() > 400) diagLog.remove(0, diagLog.length() - 400);
+        break;
       }
-    } else if (dragAct) {
-      static uint32_t lastDrag = 0;
-      if (millis() - lastDrag > 25) {
-        lastDrag = millis();
-        MenuHit h;
-        h.act = dragAct;
-        h.value = uiMenuSlider(makeCtx(), dragAct, tp.x);
-        h.slider = true;
-        // GT911 при отпускании иногда отдаёт случайную точку — резкий скачок не считаем движением
-        if (abs(tp.x - dragLastX) < 160 && h.value >= 0) menuAction(h);
-        dragLastX = tp.x;
-      }
-    } else if (!longFired && millis() - downAt > 1000) {
-      longFired = true;
-      onLongPress();
     }
-    return;
   }
-  if (down) {
-    down = false;
-    if (dragAct) {
-      menuSliderRelease(dragAct);
-      dragAct = MA_NONE;
-    } else if (!longFired && millis() - downAt > 30) {
-      onTap(dx, dy);
-    }
+  if (down && !longFired && !dragAct && millis() - downAt > 1000) {
+    longFired = true;
+    onLongPress();
   }
 }
 
@@ -1021,6 +1074,13 @@ void setup() {
   if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
   webBegin(&uaMap, onWebChange);
   webServer().on("/screenshot.bmp", HTTP_GET, handleScreenshot);
+  webServer().on("/api/diag", HTTP_GET, [] {
+    String s = "screen=" + String(screen) + " renderLast=" + String(diagRenderLast) + " renderMax=" + String(diagRenderMax) +
+               " downs=" + String(diagTouchDowns) + " taps=" + String(diagTaps) + " short=" + String(diagShort) +
+               " | log x,y:ms  " + diagLog;
+    diagRenderMax = 0;
+    webServer().send(200, "text/plain", s);
+  });
   webServer().on("/api/touch", HTTP_POST, [] {
     WebServer& s = webServer();
     simX = constrain(s.arg("x").toInt(), 0, SCREEN_W - 1);
@@ -1033,6 +1093,8 @@ void setup() {
   if (dataMissing) return;  // остаётся только веб для загрузки littlefs.bin
   applyLocationSettings();
   xTaskCreatePinnedToCore(netTask, "net", 16384, nullptr, 1, nullptr, 0);
+  touchQ = xQueueCreate(32, sizeof(TouchEv));
+  xTaskCreatePinnedToCore(touchTask, "touch", 4096, nullptr, 2, nullptr, 1);
   setRotation(false);
 }
 
@@ -1071,10 +1133,17 @@ void loop() {
     applyBrightness();
   }
 
-  if (dirty || now - lastRender >= 1000) {
+  // перерисовка: по событию, при смене минуты (часы в строке сверху) и для страховки раз в 10 с
+  static int lastMinute = -1;
+  const int minute = timeValid() ? (int)(time(nullptr) / 60 % 60) : -1;
+  if (dirty || minute != lastMinute || now - lastRender >= 10000) {
+    lastMinute = minute;
     dirty = false;
     lastRender = now;
+    const uint32_t t0 = millis();
     render();
+    diagRenderLast = millis() - t0;
+    if (diagRenderLast > diagRenderMax) diagRenderMax = diagRenderLast;
   }
   delay(5);
 }
