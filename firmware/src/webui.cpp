@@ -104,8 +104,9 @@ static void handleRoot() {
   h += "<option value=0" + sel(settings.viewMode == 0) + ">Вся Україна: при будь-якій тривозі — карта України</option>";
   h += "</select></label><label>Тривалість слайду, с <input type=number min=3 max=120 name=slide value=" +
        String(settings.slideSec) + "></label><p>Слайди у спокійний час:</p><div class=grid>";
-  static const char* const SL_NAMES[] = {"Годинник і дата", "Погода", "Карта України", "Курс валют"};
-  for (int i = 0; i < 4; ++i)
+  static const char* const SL_NAMES[] = {"Годинник і дата", "Погода", "Карта України", "Курс валют",
+                                         "Повідомлення Повітряних сил (під час тривоги)"};
+  for (int i = 0; i < 5; ++i)
     h += "<label><input type=checkbox name=sl" + String(i) + chk(settings.slides >> i & 1) + "> " + SL_NAMES[i] +
          "</label>";
   h += "</div><label><input type=checkbox name=anim" + chk(settings.anim) +
@@ -159,7 +160,7 @@ static void handleRoot() {
          "<button class=sec name=s value=1>Тест: тривога у вас</button>"
          "<button class=sec name=s value=2>Тест: відбій</button></form>";
   h += "<p><a href=/update>Оновлення прошивки / карт</a> · <a href=/api/state>Стан (JSON)</a></p>";
-  h += "<p class=muted>Дані тривог: alerts.in.ua, ukrainealarm.com, siren.pp.ua · Курси: НБУ, monobank · Погода: Open-Meteo · Геолокація: BeaconDB, ip-api.com · "
+  h += "<p class=muted>Дані тривог: alerts.in.ua, ukrainealarm.com, siren.pp.ua · Курси: НБУ, monobank · Повідомлення: t.me/kpszsu · Погода: Open-Meteo · Геолокація: BeaconDB, ip-api.com · "
        "Карти: © OpenStreetMap contributors (ODbL)</p>";
   server.send(200, "text/html; charset=utf-8", h);
 }
@@ -191,7 +192,7 @@ static void handleSave() {
   settings.alertSrc = constrain(server.arg("src").toInt(), 0, SRC_COUNT - 1);
   settings.fallback = server.hasArg("fb");
   uint8_t slides = 0;
-  for (int i = 0; i < 4; ++i)
+  for (int i = 0; i < 5; ++i)
     if (server.hasArg("sl" + String(i))) slides |= 1 << i;
   settings.slides = slides ? slides : SL_CLOCK;
   settings.anim = server.hasArg("anim");

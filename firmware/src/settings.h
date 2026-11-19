@@ -19,14 +19,15 @@ inline const char* srcName(uint8_t s) {
   return s < SRC_COUNT ? N[s] : "?";
 }
 
-enum SlideBit : uint8_t { SL_CLOCK = 1, SL_WEATHER = 2, SL_MAP = 4, SL_FX = 8 };
+enum SlideBit : uint8_t { SL_CLOCK = 1, SL_WEATHER = 2, SL_MAP = 4, SL_FX = 8, SL_FEED = 16 };
+constexpr uint8_t SL_ALL = 31;
 
 struct Settings {
   String token;                       // токен alerts.in.ua
   String uaKey;                       // ключ api.ukrainealarm.com
   uint8_t alertSrc = SRC_AUTO;
   bool fallback = true;               // при сбое основного источника — siren.pp.ua
-  uint8_t slides = SL_CLOCK | SL_WEATHER | SL_MAP | SL_FX;
+  uint8_t slides = SL_ALL;
   bool anim = true;                   // анимация смены экранов
   uint8_t viewMode = VIEW_LOCAL;      // что считать «тревогой» и что показывать
   uint8_t locMode = LOC_AUTO;         // как определять местоположение

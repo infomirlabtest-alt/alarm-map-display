@@ -93,14 +93,107 @@ static void drawLabel(LGFX_Sprite& c, const char* s, int x, int y, uint16_t fg) 
   c.drawString(s, x, y);
 }
 
+// Пиктограммы угроз примитивами: s — размер (ширина/высота), bg — цвет фона под значком
+void drawKindIcon(LGFX_Sprite& c, uint16_t bit, int cx, int cy, int s, uint16_t fg, uint16_t bg) {
+  const float h = s / 2.0f;
+  switch (bit) {
+    case K_DRONE: {  // «шахед»: треугольное крыло с вырезом и килями
+      c.fillTriangle(cx, cy - h, cx - h, cy + h * 0.6f, cx + h, cy + h * 0.6f, fg);
+      c.fillTriangle(cx - h * 0.22f, cy + h * 0.6f + 1, cx + h * 0.22f, cy + h * 0.6f + 1, cx, cy + h * 0.38f, bg);
+      c.fillRect(cx - h * 0.85f, cy + h * 0.3f, 2, h * 0.5f, fg);
+      c.fillRect(cx + h * 0.85f - 1, cy + h * 0.3f, 2, h * 0.5f, fg);
+      break;
+    }
+    case K_BALLISTIC:
+    case K_MISSILE: {  // ракета по диагонали вниз-влево: корпус, острый нос, хвостовое оперение
+      const float dx = -0.7071f, dy = 0.7071f;  // направление полёта
+      const float px = -dy, py = dx;            // поперёк
+      const float L = h * 0.95f, W = max(2.0f, s / 9.0f);
+      const float tx = cx - dx * L, ty = cy - dy * L;          // хвост
+      const float nx = cx + dx * L * 0.55f, ny = cy + dy * L * 0.55f;  // начало носа
+      const float fx = cx + dx * L, fy = cy + dy * L;          // остриё
+      c.fillTriangle(tx + px * W, ty + py * W, tx - px * W, ty - py * W, nx + px * W, ny + py * W, fg);
+      c.fillTriangle(tx - px * W, ty - py * W, nx - px * W, ny - py * W, nx + px * W, ny + py * W, fg);
+      c.fillTriangle(nx + px * W, ny + py * W, nx - px * W, ny - py * W, fx, fy, fg);
+      const float qx = tx + dx * L * 0.45f, qy = ty + dy * L * 0.45f;  // перед оперения
+      for (int sd : {-1, 1})
+        c.fillTriangle(qx + px * W * sd, qy + py * W * sd, tx + px * W * sd, ty + py * W * sd,
+                       tx + px * W * 3.2f * sd - dx * W, ty + py * W * 3.2f * sd - dy * W, fg);
+      if (bit == K_BALLISTIC) {  // дуга траектории за хвостом
+        c.drawArc(cx + h * 0.35f, cy + h * 0.35f, h * 1.25f, h * 1.25f - 1.6f, 195, 255, fg);
+      }
+      break;
+    }
+    case K_CRUISE: {  // крылатая ракета горизонтально
+      const int w = max(3, (int)(s / 5));
+      c.fillRect(cx - h, cy - w / 2, s * 0.75f, w, fg);
+      c.fillTriangle(cx - h + s * 0.75f, cy - w / 2, cx - h + s * 0.75f, cy + w / 2, cx + h, cy, fg);
+      c.fillTriangle(cx - h * 0.1f, cy, cx + h * 0.25f, cy, cx - h * 0.25f, cy - h * 0.7f, fg);
+      c.fillTriangle(cx - h * 0.1f, cy, cx + h * 0.25f, cy, cx - h * 0.25f, cy + h * 0.7f, fg);
+      c.fillTriangle(cx - h, cy, cx - h * 0.7f, cy, cx - h, cy - h * 0.45f, fg);
+      break;
+    }
+    case K_KAB: {  // авиабомба
+      c.fillEllipse(cx, cy + h * 0.2f, h * 0.42f, h * 0.75f, fg);
+      c.fillTriangle(cx, cy - h * 0.5f, cx - h * 0.55f, cy - h, cx + h * 0.55f, cy - h, fg);
+      c.fillRect(cx - 1, cy - h, 2, h * 0.6f, bg);
+      break;
+    }
+    case K_TACAVIA:
+    case K_STRATAVIA:
+    case K_MIG31: {  // самолёт сверху
+      const int w = max(2, (int)(s / 7));
+      c.fillRect(cx - w / 2, cy - h, w + 1, s, fg);
+      c.fillTriangle(cx, cy - h * 0.35f, cx - h, cy + h * 0.25f, cx + h, cy + h * 0.25f, fg);
+      c.fillTriangle(cx, cy + h * 0.55f, cx - h * 0.45f, cy + h, cx + h * 0.45f, cy + h, fg);
+      break;
+    }
+    case K_ART: {  // взрыв
+      for (int i = 0; i < 8; ++i) {
+        const float a = i * PI / 4, b = a + PI / 8, d = a - PI / 8;
+        c.fillTriangle(cx + cosf(a) * h, cy + sinf(a) * h, cx + cosf(b) * h * 0.4f, cy + sinf(b) * h * 0.4f,
+                       cx + cosf(d) * h * 0.4f, cy + sinf(d) * h * 0.4f, fg);
+      }
+      c.fillCircle(cx, cy, h * 0.45f, fg);
+      break;
+    }
+    case K_URBAN: {  // скрещённые линии
+      c.drawWideLine(cx - h * 0.8f, cy - h * 0.8f, cx + h * 0.8f, cy + h * 0.8f, s / 10.0f + 1, fg);
+      c.drawWideLine(cx + h * 0.8f, cy - h * 0.8f, cx - h * 0.8f, cy + h * 0.8f, s / 10.0f + 1, fg);
+      break;
+    }
+    case K_AIRDEF: {  // щит
+      c.fillRect(cx - h * 0.75f, cy - h * 0.8f, s * 0.75f, h * 0.9f, fg);
+      c.fillTriangle(cx - h * 0.75f, cy + h * 0.1f, cx + h * 0.75f, cy + h * 0.1f, cx, cy + h, fg);
+      break;
+    }
+    case K_NUKE: {  // знак радиации
+      c.fillArc(cx, cy, h, h * 0.35f, 270 - 30, 270 + 30, fg);
+      c.fillArc(cx, cy, h, h * 0.35f, 30 - 30, 30 + 30, fg);
+      c.fillArc(cx, cy, h, h * 0.35f, 150 - 30, 150 + 30, fg);
+      c.fillCircle(cx, cy, h * 0.22f, fg);
+      break;
+    }
+    case K_CHEM: {  // колба
+      c.fillRect(cx - h * 0.2f, cy - h, h * 0.4f, h * 0.7f, fg);
+      c.fillTriangle(cx - h * 0.2f, cy - h * 0.3f, cx + h * 0.2f, cy - h * 0.3f, cx - h * 0.85f, cy + h, fg);
+      c.fillTriangle(cx + h * 0.2f, cy - h * 0.3f, cx - h * 0.85f, cy + h, cx + h * 0.85f, cy + h, fg);
+      break;
+    }
+    default: {  // общая тревога: восклицательный знак в треугольнике
+      c.fillTriangle(cx, cy - h, cx - h, cy + h * 0.8f, cx + h, cy + h * 0.8f, fg);
+      c.fillRect(cx - 1, cy - h * 0.35f, 3, h * 0.6f, bg);
+      c.fillRect(cx - 1, cy + h * 0.4f, 3, 3, bg);
+      break;
+    }
+  }
+}
+
+// Значок угрозы на карте: тёмный кружок с пиктограммой
 static void drawBadge(LGFX_Sprite& c, const KindInfo* k, int x, int y) {
-  useFont(c, F_SMALL);
-  const int w = c.textWidth(k->abbr) + 10;
-  c.fillRoundRect(x - w / 2, y - 10, w, 20, 5, col::BLACK);
-  c.drawRoundRect(x - w / 2, y - 10, w, 20, 5, kindColor(k));
-  c.setTextDatum(DT::middle_center);
-  c.setTextColor(kindColor(k));
-  c.drawString(k->abbr, x, y + 1);
+  c.fillCircle(x, y, 14, col::BLACK);
+  c.drawCircle(x, y, 14, kindColor(k));
+  drawKindIcon(c, k->bit, x, y, 18, kindColor(k), col::BLACK);
 }
 
 static void drawMarker(LGFX_Sprite& c, int x, int y) {
@@ -468,10 +561,8 @@ void uiUkraine(LGFX_Sprite& c, const UiCtx& u, bool pick) {
       c.fillCircle(x + 15, y, 5, oblastColor(al, uid));
       int nameW = PANEL_W - 26 - 8;
       if (const KindInfo* k = topKind(al.kinds[uid])) {
-        c.setTextDatum(DT::middle_right);
-        c.setTextColor(kindColor(k));
-        c.drawString(k->abbr, x + PANEL_W - 8, y);
-        nameW -= c.textWidth(k->abbr) + 6;
+        drawKindIcon(c, k->bit, x + PANEL_W - 16, y, 15, kindColor(k), col::PANEL);
+        nameW -= 26;
       }
       c.setClipRect(x + 26, y - 12, nameW, 24);  // длинное название не наезжает на значок угрозы
       c.setTextDatum(DT::middle_left);
@@ -609,9 +700,11 @@ void uiLocal(LGFX_Sprite& c, const UiCtx& u, const MapData& m, bool pick) {
       const KindInfo& k = KIND_INFO[i];
       if (!(al.kinds[uid] & k.bit)) continue;
       if (k.bit == K_AIR && topKind(al.kinds[uid])) continue;
-      c.fillCircle(x + 15, y + 8, 4, kindColor(&k));
+      drawKindIcon(c, k.bit, x + 17, y + 9, 15, kindColor(&k), col::PANEL);
       c.setTextColor(col::TEXT);
-      c.drawString(k.name, x + 25, y);
+      c.setClipRect(x + 32, y - 2, PANEL_W - 40, 22);
+      c.drawString(k.name, x + 32, y);
+      c.clearClipRect();
       y += 20;
     }
     // активные районы/громады
@@ -760,7 +853,9 @@ std::vector<Widget> buildMenu(const UiCtx& u) {
       add(row(1), W_TOGGLE, MA_SLIDE_BIT, "Погода", SL_WEATHER).on = settings.slides & SL_WEATHER;
       add(row(2), W_TOGGLE, MA_SLIDE_BIT, "Карта України", SL_MAP).on = settings.slides & SL_MAP;
       add(row(3), W_TOGGLE, MA_SLIDE_BIT, "Курс валют (НБУ, monobank)", SL_FX).on = settings.slides & SL_FX;
-      add(row(4), W_TEXT, MA_NONE,
+      add(row(4), W_TOGGLE, MA_SLIDE_BIT, "Повідомлення Повітряних сил (під час тривоги)", SL_FEED).on =
+          settings.slides & SL_FEED;
+      add(row(5), W_TEXT, MA_NONE,
           "Під час тривоги карта показується завжди. Хоча б один слайд лишається увімкненим.");
       break;
     }
@@ -1005,4 +1100,70 @@ void uiInfo(LGFX_Sprite& c, const String& title, const String& text, uint16_t bg
     y += 30;
     from = nl + 1;
   }
+}
+
+// ---------------------------------------------------------------- Повітряні сили
+
+void uiFeed(LGFX_Sprite& c, const UiCtx& u) {
+  c.fillScreen(col::BG);
+  uiTopBar(c, u, "Повітряні сили ЗСУ", col::TEXT);
+  if (!u.feed || !u.feed->ok) {
+    useFont(c, F_TITLE);
+    c.setTextDatum(DT::middle_center);
+    c.setTextColor(col::DIM);
+    c.drawString("Завантаження повідомлень…", SCREEN_W / 2, SCREEN_H / 2);
+    return;
+  }
+  const time_t now = time(nullptr);
+  int y = 50, shown = 0;
+  // сначала сообщения про вашу область, потом остальные (каждая группа — от новых к старым)
+  std::vector<const FeedMsg*> order;
+  for (int pass = 0; pass < 2; ++pass)
+    for (const FeedMsg& m : u.feed->msgs) {
+      if (m.t && now - m.t > FEED_MAX_AGE_S) break;  // дальше только старее
+      if (m.rel == (pass == 0)) order.push_back(&m);
+    }
+  bool othersHdr = false;
+  for (const FeedMsg* mp : order) {
+    const FeedMsg& m = *mp;
+    if (!m.rel && shown && !othersHdr) {  // разделитель между группами
+      othersHdr = true;
+      if (order.front()->rel) {
+        useFont(c, F_SMALL);
+        c.setTextDatum(DT::middle_left);
+        c.setTextColor(col::DIM);
+        c.drawString("Інші регіони", 20, y + 8);
+        y += 20;
+      }
+    }
+    if (y > SCREEN_H - 100) break;
+    const uint16_t bg = m.rel ? col::rgb(52, 26, 26) : col::PANEL;
+    c.fillRoundRect(12, y, SCREEN_W - 24, 72, 12, bg);
+    if (m.rel) c.fillRoundRect(12, y, 6, 72, 3, col::FULL);
+    useFont(c, F_TITLE);
+    c.setTextDatum(DT::middle_left);
+    c.setTextColor(m.rel ? col::WHITE : col::DIM);
+    c.drawString(fmtClock(m.t).c_str(), 28, y + 36);
+    const KindInfo* k = nullptr;
+    for (int i = 0; i < KIND_COUNT && !k; ++i)
+      if (m.kinds & KIND_INFO[i].bit) k = &KIND_INFO[i];
+    if (k) drawKindIcon(c, k->bit, 136, y + 36, 30, kindColor(k), bg);
+    useFont(c, F_TEXT);
+    c.setTextDatum(DT::top_left);
+    c.setTextColor(m.rel ? col::TEXT : col::DIM);
+    drawWrapped(c, m.text, 166, y + 10, SCREEN_W - 166 - 24, 26, 2);
+    y += 78;
+    ++shown;
+  }
+  useFont(c, F_SMALL);
+  c.setTextDatum(DT::middle_center);
+  c.setTextColor(col::DIM);
+  if (!shown) {
+    useFont(c, F_TITLE);
+    c.drawString("За останні години повідомлень немає", SCREEN_W / 2, SCREEN_H / 2);
+    useFont(c, F_SMALL);
+  }
+  String foot = "t.me/kpszsu  ·  оновлено " + fmtClock(u.feed->updated);
+  if (u.myLabel.length()) foot += "  ·  червоним — про вашу область";
+  c.drawString(foot.c_str(), SCREEN_W / 2, 462);
 }

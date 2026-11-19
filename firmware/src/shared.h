@@ -3,6 +3,7 @@
 #include <Arduino.h>
 
 #include "alerts.h"
+#include "feed.h"
 #include "fx.h"
 #include "settings.h"
 #include "weather.h"
@@ -17,6 +18,9 @@ struct Shared {
   AlertSnapshot alerts;
   Weather weather;
   FxRates fx;
+  Feed feed;
+  bool wantFeed = true;
+  bool feedFast = false;  // идёт тревога — обновлять ленту чаще
 
   // настройки источника (копия settings, чтобы не трогать String из другого ядра)
   String token, uaKey;

@@ -15,6 +15,7 @@
 #include "buzzer.h"
 #include "config.h"
 #include "fonts.h"
+#include "feed.h"
 #include "fx.h"
 #include "geo.h"
 #include "lgfx_board.h"
@@ -43,6 +44,8 @@ static AlertSnapshot alView;
 static uint32_t alSeen = UINT32_MAX;
 static Weather wxView;
 static FxRates fxView;
+static Feed feedView;
+static bool feedWorthShowing();
 static uint8_t primarySrc = SRC_SIREN, activeSrc = SRC_SIREN;
 static int srcHttp[SRC_COUNT] = {};
 static uint32_t geoSeen = UINT32_MAX;
@@ -158,14 +161,14 @@ static void netTask(void*) {
   SrcPoll poll[SRC_COUNT];
   String prevToken, prevKey;
   uint8_t prevPrimary = 255, prevActive = 255;
-  uint32_t nextWeather = 0, nextGeo = 0, nextFx = 0;
+  uint32_t nextWeather = 0, nextGeo = 0, nextFx = 0, nextFeed = 0;
   for (;;) {
     if (WiFi.status() != WL_CONNECTED) {
       vTaskDelay(pdMS_TO_TICKS(1000));
       continue;
     }
     const uint32_t now = millis();
-    bool reloc, autoLoc, geoOk, fallback, wantFx;
+    bool reloc, autoLoc, geoOk, fallback, wantFx, wantFeed, feedFast;
     uint8_t srcSel;
     String token, key;
     {
@@ -179,6 +182,8 @@ static void netTask(void*) {
       srcSel = sh.alertSrc;
       fallback = sh.fallback;
       wantFx = sh.wantFx;
+      wantFeed = sh.wantFeed;
+      feedFast = sh.feedFast;
     }
     if (autoLoc && (reloc || (!geoOk && due(now, nextGeo)))) {
       nextGeo = now + GEO_RETRY_MS;
@@ -276,6 +281,16 @@ static void netTask(void*) {
         nextFx = millis() + 120000;
       }
     }
+    // ---- Повітряні сили
+    if (wantFeed && (due(now, nextFeed) || (feedFast && nextFeed - now > FEED_POLL_FAST_MS))) {
+      Feed f;
+      const bool ok = fetchFeed(f);
+      if (ok) {
+        ShLock l;
+        sh.feed = std::move(f);
+      }
+      nextFeed = millis() + (ok ? (feedFast ? FEED_POLL_FAST_MS : FEED_POLL_MS) : 120000);
+    }
     vTaskDelay(pdMS_TO_TICKS(200));
   }
 }
@@ -287,6 +302,7 @@ static void syncSourceSettings() {
   sh.alertSrc = settings.alertSrc;
   sh.fallback = settings.fallback;
   sh.wantFx = settings.slides & SL_FX;
+  sh.wantFeed = settings.slides & SL_FEED;
 }
 
 // ============================================================ локация
@@ -440,6 +456,7 @@ static void setRotation(bool alarm) {
   if (alarm && settings.viewMode == VIEW_LOCAL && localMap.ok() && myLevelNow == 2) {
     rot[rotN++] = SCR_LOCAL;
     rot[rotN++] = SCR_LOCAL;  // тревога у вас: область показывается вдвое дольше, только карты
+    if (settings.slides & SL_FEED) rot[rotN++] = SCR_FEED;  // пропускается, если показывать нечего
     rot[rotN++] = SCR_MAP_UA;
   } else if (alarm && settings.viewMode == VIEW_LOCAL && localMap.ok()) {
     // тревога в другой части области: карта области и Украины, между ними — обычные слайды
@@ -448,9 +465,11 @@ static void setRotation(bool alarm) {
     rot[rotN++] = SCR_MAP_UA;
     if (settings.slides & SL_WEATHER) rot[rotN++] = SCR_WEATHER;
     rot[rotN++] = SCR_LOCAL;
+    if (settings.slides & SL_FEED) rot[rotN++] = SCR_FEED;  // пропускается, если показывать нечего
     if (settings.slides & SL_FX) rot[rotN++] = SCR_FX;
   } else if (alarm) {
     rot[rotN++] = SCR_MAP_UA;
+    if (settings.slides & SL_FEED) rot[rotN++] = SCR_FEED;  // пропускается, если показывать нечего
     rot[rotN++] = SCR_MAP_UA;
     if (settings.slides & SL_CLOCK) rot[rotN++] = SCR_CLOCK;
     if (settings.slides & SL_WEATHER) rot[rotN++] = SCR_WEATHER;
@@ -474,6 +493,7 @@ static void nextSlide(bool distinct) {
   const Screen from = screen;
   for (int i = 0; i < rotN; ++i) {
     rotIdx = (rotIdx + 1) % rotN;
+    if (rot[rotIdx] == SCR_FEED && !feedWorthShowing()) continue;  // лента без сообщений про вас
     if (!distinct || rot[rotIdx] != from) break;
   }
   screen = rot[rotIdx];
@@ -645,7 +665,7 @@ static void menuAction(const MenuHit& h) {
       break;
     case MA_SLIDE_BIT: {
       const uint8_t mask = settings.slides ^ h.value;
-      if (!(mask & 15)) break;  // хотя бы один слайд
+      if (!(mask & SL_ALL)) break;  // хотя бы один слайд
       settings.slides = mask;
       settings.save();
       syncSourceSettings();  // курсы валют грузятся, только если слайд включён
@@ -850,6 +870,77 @@ static void handleTouch() {
 
 // ============================================================ данные и отрисовка
 
+// Упоминает ли сообщение вашу область: основы названий области, областного центра и
+// районов/громад из детальной карты («Одещин», «Одес», «Баштан»…)
+static const char* const OBLAST_STEMS[MAX_UID] = {
+    nullptr, nullptr, nullptr,
+    "Хмельницьк|Хмельниччин",                 // 3
+    "Вінницьк|Вінниччин|Вінниц",               // 4
+    "Рівненськ|Рівненщин|Рівн",                // 5
+    nullptr, nullptr,
+    "Волинськ|Волин|Луцьк",                    // 8
+    "Дніпропетровськ|Дніпропетровщин|Дніпр",   // 9
+    "Житомирськ|Житомирщин|Житомир",           // 10
+    "Закарпатськ|Закарпатт|Ужгород",           // 11
+    "Запорізьк|Запоріжж|Запоріж",              // 12
+    "Івано-Франківськ|Прикарпатт|Франківськ",  // 13
+    "Київськ|Київщин|Київ",                    // 14
+    "Кіровоградськ|Кіровоградщин|Кропивницьк", // 15
+    "Луганськ|Луганщин",                       // 16
+    "Миколаївськ|Миколаївщин|Миколаєв|Миколаїв",  // 17
+    "Одеськ|Одещин|Одес",                      // 18
+    "Полтавськ|Полтавщин|Полтав",              // 19
+    "Сумськ|Сумщин|Сум",                       // 20
+    "Тернопільськ|Тернопільщин|Тернопол|Тернопіль",  // 21
+    "Харківськ|Харківщин|Харків",              // 22
+    "Херсонськ|Херсонщин|Херсон",              // 23
+    "Черкаськ|Черкащин|Черкас",                // 24
+    "Чернігівськ|Чернігівщин|Чернігів|Чернігов",  // 25
+    "Чернівецьк|Буковин|Чернівц",              // 26
+    "Львівськ|Львівщин|Львів|Львов",           // 27
+    "Донецьк|Донеччин",                        // 28
+    "Крим|Сімферопол",                         // 29
+    "Севастопол",                              // 30
+    "Київ",                                    // 31
+};
+
+static void markFeedRelevance() {
+  std::vector<String> keys;
+  const int uid = myUid;
+  if (uid >= 0 && uid < MAX_UID && OBLAST_STEMS[uid]) {
+    String s = OBLAST_STEMS[uid];
+    int from = 0;
+    while (from <= (int)s.length()) {
+      int bar = s.indexOf('|', from);
+      if (bar < 0) bar = s.length();
+      keys.push_back(s.substring(from, bar));
+      from = bar + 1;
+    }
+  }
+  if (uid == 31 && OBLAST_STEMS[14]) keys.push_back("Київщин");
+  if (localMap.ok())
+    for (size_t i = 0; i < localMap.size(); ++i)
+      if (localMap[i].layer != L_OBLAST && localMap[i].key.length() >= 10) keys.push_back(localMap[i].key);
+  for (FeedMsg& m : feedView.msgs) {
+    m.rel = false;
+    for (const String& k : keys)
+      if (m.text.indexOf(k) >= 0) {
+        m.rel = true;
+        break;
+      }
+  }
+}
+
+static bool feedWorthShowing() {
+  if (!(settings.slides & SL_FEED) || !feedView.ok) return false;
+  const time_t now = time(nullptr);
+  for (const FeedMsg& m : feedView.msgs) {
+    if (m.t && now - m.t > FEED_SLIDE_AGE_S) break;
+    if (settings.viewMode == VIEW_UKRAINE || m.rel) return true;
+  }
+  return false;
+}
+
 static void syncData() {
   bool newGeo = false;
   {
@@ -869,6 +960,12 @@ static void syncData() {
       myLon = sh.lon;
       newGeo = true;
     }
+    if (sh.feed.updated != feedView.updated) {
+      feedView = sh.feed;
+      markFeedRelevance();
+      if (screen == SCR_FEED) dirty = true;
+    }
+    sh.feedFast = alarmNow;
     if (sh.fx.updated != fxView.updated) {
       fxView = sh.fx;
       if (screen == SCR_FX) dirty = true;
@@ -881,6 +978,7 @@ static void syncData() {
   }
   if (newGeo) {
     resolveLocation();
+    markFeedRelevance();
     dirty = true;
     if (haveData) setRotation(computeAlarm(alView));
   }
@@ -939,6 +1037,7 @@ static UiCtx makeCtx() {
   u.alertError = alertError();
   u.stale = !settings.demo && alertsOkMs && millis() - alertsOkMs > ALERTS_STALE_MS;
   u.fx = &fxView;
+  u.feed = &feedView;
   u.audio = audioAvailable();
   u.menuPage = menuPage;
   u.primarySrc = primarySrc;
@@ -973,6 +1072,7 @@ static void render() {
       else uiUkraine(canvas, u, false);
       break;
     case SCR_FX: uiFx(canvas, u); break;
+    case SCR_FEED: uiFeed(canvas, u); break;
     case SCR_MENU: uiMenu(canvas, u); break;
     case SCR_PICK_OBLAST: uiUkraine(canvas, u, true); break;
     case SCR_PICK_POINT: uiLocal(canvas, u, pickMap, true); break;

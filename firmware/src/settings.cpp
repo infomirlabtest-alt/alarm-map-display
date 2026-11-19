@@ -14,6 +14,7 @@ void Settings::load() {
   alertSrc = p.getUChar("src", alertSrc);
   fallback = p.getBool("fb", fallback);
   slides = p.getUChar("slides", slides);
+  if (p.getUChar("slv", 0) < 1) slides |= SL_FEED;  // слайд появился в 1.2 — включить у старых настроек
   anim = p.getBool("anim", anim);
   viewMode = p.getUChar("view", viewMode);
   locMode = p.getUChar("loc", locMode);
@@ -33,7 +34,7 @@ void Settings::load() {
   if (slideSec < 3) slideSec = 3;
   if (brightness < BRIGHT_MIN_DAY) brightness = BRIGHT_MIN_DAY;
   if (alertSrc >= SRC_COUNT) alertSrc = SRC_AUTO;
-  if (!(slides & 15)) slides = SL_CLOCK;
+  if (!(slides & SL_ALL)) slides = SL_CLOCK;
 }
 
 void Settings::save() {
@@ -44,6 +45,7 @@ void Settings::save() {
   p.putUChar("src", alertSrc);
   p.putBool("fb", fallback);
   p.putUChar("slides", slides);
+  p.putUChar("slv", 1);
   p.putBool("anim", anim);
   p.putUChar("view", viewMode);
   p.putUChar("loc", locMode);

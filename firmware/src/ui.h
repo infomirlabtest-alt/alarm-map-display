@@ -3,6 +3,7 @@
 #include "config.h"
 #include "lgfx_board.h"
 #include "mapdata.h"
+#include "feed.h"
 #include "fx.h"
 #include "settings.h"
 #include "weather.h"
@@ -13,6 +14,7 @@ enum Screen : uint8_t {
   SCR_MAP_UA,
   SCR_LOCAL,
   SCR_FX,
+  SCR_FEED,
   SCR_MENU,
   SCR_PICK_OBLAST,
   SCR_PICK_POINT,
@@ -58,6 +60,7 @@ struct UiCtx {
   uint8_t viewMode = 0;
   String ip, alertError;
   const FxRates* fx = nullptr;
+  const Feed* feed = nullptr;
   bool audio = false;            // есть динамик
   uint8_t menuPage = 0;
   uint8_t primarySrc = 0, activeSrc = 0;
@@ -88,6 +91,8 @@ void uiUkraine(LGFX_Sprite& c, const UiCtx& u, bool pick);
 void uiLocal(LGFX_Sprite& c, const UiCtx& u, const MapData& m, bool pick);
 void uiMenu(LGFX_Sprite& c, const UiCtx& u);
 void uiFx(LGFX_Sprite& c, const UiCtx& u);
+void uiFeed(LGFX_Sprite& c, const UiCtx& u);
+void drawKindIcon(LGFX_Sprite& c, uint16_t bit, int cx, int cy, int s, uint16_t fg, uint16_t bg);
 void uiInfo(LGFX_Sprite& c, const String& title, const String& text, uint16_t bg);
 
 MenuHit uiMenuHit(const UiCtx& u, int x, int y);
