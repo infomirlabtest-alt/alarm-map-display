@@ -70,6 +70,7 @@ bool isOblastUid(int uid);
 
 // HTTP-код: 200 — out заполнен, 304 — без изменений, <0 — сеть/парсинг.
 int fetchAlerts(const String& token, AlertSnapshot& out, String& lastModified);
+String fetchAlertsRaw(const String& token, size_t maxLen);
 
 // api.ukrainealarm.com и siren.pp.ua (один формат API v3). base — "https://…/api/v3", key — "" для siren.
 // Справочник регионов (область ← район ← громада) грузится один раз.

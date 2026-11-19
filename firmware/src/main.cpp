@@ -1084,6 +1084,14 @@ void setup() {
   if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
   webBegin(&uaMap, onWebChange);
   webServer().on("/screenshot.bmp", HTTP_GET, handleScreenshot);
+  webServer().on("/api/rawalerts", HTTP_GET, [] {
+    String token;
+    {
+      ShLock l;
+      token = sh.token;
+    }
+    webServer().send(200, "text/plain; charset=utf-8", token.length() ? fetchAlertsRaw(token, 6000) : String("no token"));
+  });
   webServer().on("/api/diag", HTTP_GET, [] {
     String s = "screen=" + String(screen) + " renderLast=" + String(diagRenderLast) + " renderMax=" + String(diagRenderMax) +
                " downs=" + String(diagTouchDowns) + " taps=" + String(diagTaps) + " short=" + String(diagShort) +

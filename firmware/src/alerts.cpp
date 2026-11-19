@@ -4,6 +4,8 @@
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 
+#include <algorithm>
+
 #include "names.h"
 #include "timeutil.h"
 
@@ -14,6 +16,26 @@ bool isOblastUid(int uid) {
   for (auto u : OBLAST_UIDS)
     if (u == uid) return true;
   return false;
+}
+
+// UID области по названию из поля location_oblast. Поле location_oblast_uid для районов и громад
+// ненадёжно: у громад там бывает UID самой громады (например, 1313 у Вовчанской).
+static int oblastUidByName(const char* name) {
+  if (!name || !*name) return -1;
+  struct N {
+    const char* stem;
+    uint8_t uid;
+  };
+  static const N T[] = {{"Хмельницьк", 3},  {"Вінницьк", 4},   {"Рівненськ", 5},   {"Волинськ", 8},
+                        {"Дніпропетровськ", 9}, {"Житомирськ", 10}, {"Закарпатськ", 11}, {"Запорізьк", 12},
+                        {"Івано-Франківськ", 13}, {"Київськ", 14},  {"Кіровоградськ", 15}, {"Луганськ", 16},
+                        {"Миколаївськ", 17}, {"Одеськ", 18},     {"Полтавськ", 19},   {"Сумськ", 20},
+                        {"Тернопільськ", 21}, {"Харківськ", 22},  {"Херсонськ", 23},   {"Черкаськ", 24},
+                        {"Чернігівськ", 25}, {"Чернівецьк", 26}, {"Львівськ", 27},    {"Донецьк", 28},
+                        {"Автономна Республіка Крим", 29}, {"м. Севастополь", 30}, {"м. Київ", 31}};
+  for (const N& n : T)
+    if (!strncmp(name, n.stem, strlen(n.stem))) return n.uid;
+  return -1;
 }
 
 const KindInfo KIND_INFO[] = {
@@ -89,7 +111,7 @@ int fetchAlerts(const String& token, AlertSnapshot& out, String& lastModified) {
 
   JsonDocument filter;
   JsonObject fa = filter["alerts"].add<JsonObject>();
-  for (const char* k : {"location_type", "location_uid", "location_oblast_uid", "location_title",
+  for (const char* k : {"location_type", "location_uid", "location_oblast_uid", "location_oblast", "location_title",
                         "location_raion", "alert_type", "alert_level", "started_at"})
     fa[k] = true;
   fa["threats"][0]["threat_type"] = true;
@@ -109,14 +131,16 @@ int fetchAlerts(const String& token, AlertSnapshot& out, String& lastModified) {
   bool red[MAX_UID] = {};
   for (JsonObjectConst a : doc["alerts"].as<JsonArrayConst>()) {
     const int uid = toInt(a["location_uid"]);
-    const int ob = toInt(a["location_oblast_uid"]);
+    int ob = oblastUidByName(a["location_oblast"] | "");
+    if (ob < 0) ob = toInt(a["location_oblast_uid"]);
     const char* lt = a["location_type"] | "";
     uint16_t k = kindFromAlertType(a["alert_type"] | "air_raid");
     for (JsonObjectConst t : a["threats"].as<JsonArrayConst>()) k |= kindFromThreat(t["threat_type"] | "");
     const bool isRed = strcmp(a["alert_level"] | "red", "yellow") != 0;
     const time_t st = parseIsoUtc(a["started_at"] | "");
 
-    if (isOblastUid(uid)) {  // область целиком, Киев, Севастополь, Крым
+    const bool whole = isOblastUid(uid) && (!strcmp(lt, "oblast") || uid == 30 || uid == 31);
+    if (whole) {  // область целиком, Киев, Севастополь, Крым
       s.level[uid] = 2;
       s.kinds[uid] |= k;
       if (!s.since[uid] || (st && st < s.since[uid])) s.since[uid] = st;
@@ -139,10 +163,45 @@ int fetchAlerts(const String& token, AlertSnapshot& out, String& lastModified) {
       s.subs.push_back(std::move(sa));
     }
   }
+  // Районов в области (по справочнику ukrainealarm, 2026). Если тревога во всех районах — это вся область.
+  static const uint8_t RAIONS[MAX_UID] = {0, 0, 0, 3, 6, 4, 0, 0, 4, 7, 4, 6, 5, 6, 7, 4,
+                                          4, 4, 7, 4, 5, 3, 7, 5, 4, 5, 3, 7, 8, 0, 0, 0};
+  for (int ob = 0; ob < MAX_UID; ++ob) {
+    if (!RAIONS[ob] || s.level[ob] != 1) continue;
+    std::vector<String> seen;
+    for (const SubAlert& sa : s.subs)
+      if (sa.oblast == ob && sa.type == SUB_RAION &&
+          std::find(seen.begin(), seen.end(), sa.titleKey) == seen.end())
+        seen.push_back(sa.titleKey);
+    if (seen.size() >= RAIONS[ob]) s.level[ob] = 2;
+  }
   for (int i = 0; i < MAX_UID; ++i) s.yellowOnly[i] = s.level[i] && !red[i];
   s.valid = true;
   s.fetchedAt = time(nullptr);
   out = std::move(s);
   lastModified = lm;
   return 200;
+}
+
+// Отладка: начало сырого ответа alerts.in.ua (без If-Modified-Since). Токен в ответ не попадает.
+String fetchAlertsRaw(const String& token, size_t maxLen) {
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+  http.setTimeout(15000);
+  if (!http.begin(client, "https://api.alerts.in.ua/v1/alerts/active.json")) return "begin failed";
+  http.addHeader("Authorization", "Bearer " + token);
+  http.setUserAgent("AlarmMapDisplay/" FW_VERSION);
+  const int code = http.GET();
+  String out = "HTTP " + String(code) + " len " + String(http.getSize()) + "\n";
+  if (code == 200) {
+    WiFiClient* s = http.getStreamPtr();
+    const uint32_t t0 = millis();
+    while (out.length() < maxLen && millis() - t0 < 8000 && (s->connected() || s->available())) {
+      while (s->available() && out.length() < maxLen) out += (char)s->read();
+      delay(5);
+    }
+  }
+  http.end();
+  return out;
 }
