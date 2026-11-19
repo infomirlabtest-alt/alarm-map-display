@@ -273,8 +273,32 @@ void uiTopBar(LGFX_Sprite& c, const UiCtx& u, const String& title, uint16_t titl
   }
 }
 
+// Приглушённая карта Украины фоном для часов: тревоги видны краем глаза, текст читается
+static void drawMapBackdrop(LGFX_Sprite& c, const UiCtx& u) {
+  if (!u.ua || !u.ua->ok()) return;
+  const MapData& m = *u.ua;
+  static const AlertSnapshot empty;
+  const AlertSnapshot& al = u.al ? *u.al : empty;
+  const int ox = (SCREEN_W - MAP_W) / 2, oy = MAP_Y;
+  for (size_t i = 0; i < m.size(); ++i) {
+    const int uid = m[i].uid;
+    uint16_t cl = col::rgb(17, 27, 23);
+    if (al.valid && uid < MAX_UID && al.level[uid]) {
+      if (al.yellowOnly[uid]) cl = col::rgb(66, 50, 14);
+      else cl = al.level[uid] == 2 ? col::rgb(78, 22, 22) : col::rgb(76, 40, 10);
+    }
+    m.fill(c, i, cl, ox, oy);
+  }
+  for (size_t i = 0; i < m.size(); ++i) m.outline(c, i, col::rgb(34, 48, 42), ox, oy);
+  if (u.myUid >= 0) {
+    const int mi = m.findUid(u.myUid, L_OBLAST);
+    if (mi >= 0) m.outline(c, mi, col::rgb(90, 100, 110), ox, oy, 1.0f);
+  }
+}
+
 void uiClock(LGFX_Sprite& c, const UiCtx& u) {
   c.fillScreen(col::BG);
+  drawMapBackdrop(c, u);
   uiTopBar(c, u, "", col::TEXT);
   if (timeValid()) {
     const time_t now = time(nullptr);
