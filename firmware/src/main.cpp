@@ -21,6 +21,8 @@
 #include "lgfx_board.h"
 #include "mapdata.h"
 #include "names.h"
+#include "netmon.h"
+#include "power.h"
 #include "settings.h"
 #include "shared.h"
 #include "timeutil.h"
@@ -45,6 +47,9 @@ static uint32_t alSeen = UINT32_MAX;
 static Weather wxView;
 static FxRates fxView;
 static Feed feedView;
+static Power powerView;
+static int powerPage = 0;             // страница таблицы «все очереди»
+static uint32_t netConfirmUntil = 0;  // «Змінити мережу» ждёт второго нажатия
 static bool feedWorthShowing();
 static uint8_t primarySrc = SRC_SIREN, activeSrc = SRC_SIREN;
 static int srcHttp[SRC_COUNT] = {};
@@ -61,7 +66,7 @@ static String myLabel;
 
 // --- экраны
 static Screen screen = SCR_CLOCK;
-static Screen rot[8];
+static Screen rot[10];
 static uint8_t menuPage = MP_MAIN;
 static uint8_t dragAct = MA_NONE;
 static int dragLastX = 0;  // слайдер, который тянут пальцем
@@ -161,15 +166,19 @@ static void netTask(void*) {
   SrcPoll poll[SRC_COUNT];
   String prevToken, prevKey;
   uint8_t prevPrimary = 255, prevActive = 255;
-  uint32_t nextWeather = 0, nextGeo = 0, nextFx = 0, nextFeed = 0;
+  uint32_t nextWeather = 0, nextGeo = 0, nextFx = 0, nextFeed = 0, nextPower = 0;
+  uint8_t prevPowerRegion = 255;
+  uint32_t aliveMs = millis();  // последний ответ сервера тревог (любой код HTTP)
   for (;;) {
+    netBeat();
+    netWatch(aliveMs);
     if (WiFi.status() != WL_CONNECTED) {
       vTaskDelay(pdMS_TO_TICKS(1000));
       continue;
     }
     const uint32_t now = millis();
-    bool reloc, autoLoc, geoOk, fallback, wantFx, wantFeed, feedFast;
-    uint8_t srcSel;
+    bool reloc, autoLoc, geoOk, fallback, wantFx, wantFeed, feedFast, wantPower;
+    uint8_t srcSel, powerRegion;
     String token, key;
     {
       ShLock l;
@@ -184,6 +193,8 @@ static void netTask(void*) {
       wantFx = sh.wantFx;
       wantFeed = sh.wantFeed;
       feedFast = sh.feedFast;
+      wantPower = sh.wantPower;
+      powerRegion = sh.powerRegion;
     }
     if (autoLoc && (reloc || (!geoOk && due(now, nextGeo)))) {
       nextGeo = now + GEO_RETRY_MS;
@@ -204,6 +215,7 @@ static void netTask(void*) {
       poll[src].next = millis() + ALERTS_POLL_MS;
       AlertSnapshot snap;
       const int code = pollSource(src, poll[src], token, key, snap);
+      if (code > 0 || code == -100) aliveMs = millis();
       if (code == 429) poll[src].next = millis() + 60000;
       else if (code == 401 || code == 403 || code == -100) poll[src].next = millis() + 300000;
       ShLock l;
@@ -244,6 +256,7 @@ static void netTask(void*) {
       sh.alertsOkMs = sh.src[active].okMs;
     }
 
+    netBeat();
     // ---- погода
     float lat, lon;
     bool wreq;
@@ -266,6 +279,7 @@ static void netTask(void*) {
       }
     }
 
+    netBeat();
     // ---- курсы валют
     if (wantFx && due(now, nextFx)) {
       FxRates fx;
@@ -281,6 +295,21 @@ static void netTask(void*) {
         nextFx = millis() + 120000;
       }
     }
+    netBeat();
+    // ---- графики отключений света
+    if (powerRegion != prevPowerRegion) nextPower = millis();
+    prevPowerRegion = powerRegion;
+    if (wantPower && due(millis(), nextPower)) {
+      Power pw;
+      if (fetchPower(powerRegion, pw)) {
+        ShLock l;
+        sh.power = std::move(pw);
+        nextPower = millis() + POWER_POLL_MS;
+      } else {
+        nextPower = millis() + 120000;
+      }
+    }
+    netBeat();
     // ---- Повітряні сили
     if (wantFeed && (due(now, nextFeed) || (feedFast && nextFeed - now > FEED_POLL_FAST_MS))) {
       Feed f;
@@ -303,6 +332,8 @@ static void syncSourceSettings() {
   sh.fallback = settings.fallback;
   sh.wantFx = settings.slides & SL_FX;
   sh.wantFeed = settings.slides & SL_FEED;
+  sh.wantPower = settings.slides & SL_POWER;
+  sh.powerRegion = settings.pwRegion;
 }
 
 // ============================================================ локация
@@ -467,6 +498,7 @@ static void setRotation(bool alarm) {
     rot[rotN++] = SCR_LOCAL;
     if (settings.slides & SL_FEED) rot[rotN++] = SCR_FEED;  // пропускается, если показывать нечего
     if (settings.slides & SL_FX) rot[rotN++] = SCR_FX;
+    if (settings.slides & SL_POWER) rot[rotN++] = SCR_POWER;
   } else if (alarm) {
     rot[rotN++] = SCR_MAP_UA;
     if (settings.slides & SL_FEED) rot[rotN++] = SCR_FEED;  // пропускается, если показывать нечего
@@ -474,11 +506,13 @@ static void setRotation(bool alarm) {
     if (settings.slides & SL_CLOCK) rot[rotN++] = SCR_CLOCK;
     if (settings.slides & SL_WEATHER) rot[rotN++] = SCR_WEATHER;
     if (settings.slides & SL_FX) rot[rotN++] = SCR_FX;
+    if (settings.slides & SL_POWER) rot[rotN++] = SCR_POWER;
   } else {
     if (settings.slides & SL_CLOCK) rot[rotN++] = SCR_CLOCK;
     if (settings.slides & SL_WEATHER) rot[rotN++] = SCR_WEATHER;
     if (settings.slides & SL_MAP) rot[rotN++] = SCR_MAP_UA;
     if (settings.slides & SL_FX) rot[rotN++] = SCR_FX;
+    if (settings.slides & SL_POWER) rot[rotN++] = SCR_POWER;
     if (!rotN) rot[rotN++] = SCR_CLOCK;
   }
   rotIdx = 0;
@@ -494,6 +528,7 @@ static void nextSlide(bool distinct) {
   for (int i = 0; i < rotN; ++i) {
     rotIdx = (rotIdx + 1) % rotN;
     if (rot[rotIdx] == SCR_FEED && !feedWorthShowing()) continue;  // лента без сообщений про вас
+    if (rot[rotIdx] == SCR_POWER && !powerView.ok && rotN > 1) continue;  // графики ещё не загружены
     if (!distinct || rot[rotIdx] != from) break;
   }
   screen = rot[rotIdx];
@@ -593,6 +628,7 @@ static void onLongPress() {
 static const uint8_t SLIDE_STEPS[] = {3, 5, 7, 10, 15, 20, 30, 45, 60, 90, 120};
 
 static void menuAction(const MenuHit& h) {
+  if (h.act != MA_NET_PORTAL) netConfirmUntil = 0;
   switch (h.act) {
     case MA_PAGE: menuPage = h.value; break;
     case MA_CLOSE: closeModal(); break;
@@ -672,6 +708,43 @@ static void menuAction(const MenuHit& h) {
       setRotation(computeAlarm(alView));
       break;
     }
+    case MA_PW_VIEW:
+      settings.pwView = h.value;
+      settings.save();
+      break;
+    case MA_PW_REGION:
+      if (settings.pwRegion != h.value) {
+        settings.pwRegion = h.value;
+        if (powerGroupIndex(settings.pwRegion, settings.pwGroup) < 0) settings.pwGroup = "";
+        settings.save();
+        syncSourceSettings();
+      }
+      break;
+    case MA_PW_GROUP: {
+      const String g = powerGroupName(settings.pwRegion, h.value);
+      settings.pwGroup = settings.pwGroup == g ? String() : g;  // повторное нажатие снимает выбор
+      settings.pwView = PV_MINE;
+      settings.save();
+      break;
+    }
+    case MA_PW_STEP: {  // много очередей (Киев) — выбор кнопками − и +
+      const int n = powerGroupCount(settings.pwRegion);
+      const int i = powerGroupIndex(settings.pwRegion, settings.pwGroup);
+      settings.pwGroup = powerGroupName(settings.pwRegion, i < 0 ? 0 : (i + h.value + n) % n);
+      settings.save();
+      break;
+    }
+    case MA_NET_RECONNECT: netRequestReconnect(); break;
+    case MA_NET_PORTAL:
+      if (netConfirmUntil && !due(millis(), netConfirmUntil)) {
+        Settings::requestPortal();
+        uiInfo(canvas, "Зміна мережі Wi-Fi", "Перезавантаження…", col::BTN_ON);
+        canvas.pushSprite(0, 0);
+        delay(500);
+        ESP.restart();
+      }
+      netConfirmUntil = millis() + 6000;
+      break;
     default: break;
   }
   dirty = true;
@@ -966,6 +1039,11 @@ static void syncData() {
       if (screen == SCR_FEED) dirty = true;
     }
     sh.feedFast = alarmNow;
+    if (sh.power.updated != powerView.updated || sh.power.region != powerView.region) {
+      powerView = sh.power;
+      if (screen == SCR_POWER || screen == SCR_MENU) dirty = true;
+    }
+    if (powerView.region != settings.pwRegion) powerView.ok = false;  // ждём данные другой области
     if (sh.fx.updated != fxView.updated) {
       fxView = sh.fx;
       if (screen == SCR_FX) dirty = true;
@@ -1038,6 +1116,18 @@ static UiCtx makeCtx() {
   u.stale = !settings.demo && alertsOkMs && millis() - alertsOkMs > ALERTS_STALE_MS;
   u.fx = &fxView;
   u.feed = &feedView;
+  u.power = &powerView;
+  u.powerPage = powerPage;
+  if (screen == SCR_MENU && menuPage == MP_NET) {
+    u.net = netInfo();
+    u.ssid = WiFi.SSID();
+    u.channel = WiFi.channel();
+    u.gateway = WiFi.gatewayIP().toString();
+    u.dns = WiFi.dnsIP().toString();
+    u.mac = WiFi.macAddress();
+    u.netConfirm = netConfirmUntil && !due(millis(), netConfirmUntil);
+    u.alertsAgeS = alertsOkMs ? (long)((millis() - alertsOkMs) / 1000) : -1;
+  }
   u.audio = audioAvailable();
   u.menuPage = menuPage;
   u.primarySrc = primarySrc;
@@ -1061,6 +1151,9 @@ static void pushAnimated() {
 }
 
 static void render() {
+  static Screen shown = SCR_INFO;
+  static bool shownOk = false;
+  if (screen == SCR_POWER && shown != SCR_POWER) ++powerPage;  // таблица листается при каждом показе
   const UiCtx u = makeCtx();
 
   switch (screen) {
@@ -1073,13 +1166,12 @@ static void render() {
       break;
     case SCR_FX: uiFx(canvas, u); break;
     case SCR_FEED: uiFeed(canvas, u); break;
+    case SCR_POWER: uiPower(canvas, u); break;
     case SCR_MENU: uiMenu(canvas, u); break;
     case SCR_PICK_OBLAST: uiUkraine(canvas, u, true); break;
     case SCR_PICK_POINT: uiLocal(canvas, u, pickMap, true); break;
     case SCR_INFO: uiInfo(canvas, infoTitle, infoText, infoBg); break;
   }
-  static Screen shown = SCR_INFO;
-  static bool shownOk = false;
   const bool anim = settings.anim && shownOk && screen != shown && !isModal(screen) && !isModal(shown);
   shown = screen;
   shownOk = true;
@@ -1157,6 +1249,7 @@ void setup() {
   }
   canvas.pushSprite(0, 0);
 
+  netmonBegin();
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(HOSTNAME);
   WiFiManager wm;
@@ -1171,7 +1264,16 @@ void setup() {
            col::BTN_ON);
     canvas.pushSprite(0, 0);
   });
-  if (!wm.autoConnect(AP_NAME)) ESP.restart();
+  const bool saved = wm.getWiFiIsSaved();
+  if (Settings::takePortalRequest()) {  // «Змінити мережу» в меню: старая сеть остаётся, если новую не ввели
+    wm.setConfigPortalTimeout(300);
+    if (!wm.startConfigPortal(AP_NAME)) ESP.restart();
+  } else {
+    // роутер после отключения света поднимается дольше нас — не застревать в точке настройки навсегда
+    wm.setConnectRetries(2);
+    if (saved) wm.setConfigPortalTimeout(180);
+    if (!wm.autoConnect(AP_NAME)) ESP.restart();
+  }
   if (strlen(pToken.getValue())) {
     settings.token = pToken.getValue();
     settings.token.trim();
@@ -1179,6 +1281,7 @@ void setup() {
     syncSourceSettings();
   }
   WiFi.setAutoReconnect(true);
+  WiFi.setSleep(false);  // питание от USB: экономия не нужна, связь устойчивее
 
   configTzTime(TZ_INFO, "pool.ntp.org", "time.google.com", "ua.pool.ntp.org");
   if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
@@ -1196,6 +1299,11 @@ void setup() {
     String s = "screen=" + String(screen) + " renderLast=" + String(diagRenderLast) + " renderMax=" + String(diagRenderMax) +
                " downs=" + String(diagTouchDowns) + " taps=" + String(diagTaps) + " short=" + String(diagShort) +
                " | log x,y:ms  " + diagLog;
+    const NetInfo n = netInfo();
+    s += " | net: boot=" + String(n.bootCause) + "/" + String(n.bootReason) + " reset=" + String((int)esp_reset_reason()) +
+         " losses=" + String(n.losses) + " lastReason=" + String(n.lossReason) + " lossAt=" + String((long)n.lossAt) +
+         " fail=" + String(n.failReason) + " heap=" + String(ESP.getFreeHeap()) + " minHeap=" + String(ESP.getMinFreeHeap()) +
+         " psram=" + String(ESP.getFreePsram());
     diagRenderMax = 0;
     webServer().send(200, "text/plain", s);
   });
@@ -1224,6 +1332,7 @@ void loop() {
   }
   buzzerLoop();
   handleTouch();
+  netWatchdog();
 
   if (pendingWeb) {
     const uint8_t f = pendingWeb;
@@ -1254,7 +1363,8 @@ void loop() {
   // перерисовка: по событию, при смене минуты (часы в строке сверху) и для страховки раз в 10 с
   static int lastMinute = -1;
   const int minute = timeValid() ? (int)(time(nullptr) / 60 % 60) : -1;
-  if (dirty || minute != lastMinute || now - lastRender >= 10000) {
+  const bool live = screen == SCR_MENU && menuPage == MP_NET;  // сведения о связи — чаще
+  if (dirty || minute != lastMinute || now - lastRender >= (live ? 1500 : 10000)) {
     lastMinute = minute;
     dirty = false;
     lastRender = now;

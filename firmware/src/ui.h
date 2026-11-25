@@ -5,6 +5,8 @@
 #include "mapdata.h"
 #include "feed.h"
 #include "fx.h"
+#include "netmon.h"
+#include "power.h"
 #include "settings.h"
 #include "weather.h"
 
@@ -15,6 +17,7 @@ enum Screen : uint8_t {
   SCR_LOCAL,
   SCR_FX,
   SCR_FEED,
+  SCR_POWER,
   SCR_MENU,
   SCR_PICK_OBLAST,
   SCR_PICK_POINT,
@@ -66,10 +69,18 @@ struct UiCtx {
   uint8_t primarySrc = 0, activeSrc = 0;
   int srcHttp[SRC_COUNT] = {};
   bool hasToken = false, hasKey = false;
+  const Power* power = nullptr;
+  int powerPage = 0;
+  // вкладка «Мережа»
+  NetInfo net;
+  String ssid, gateway, dns, mac;
+  int channel = 0;
+  bool netConfirm = false;
+  long alertsAgeS = -1;
 };
 
 // Экранные настройки: вкладки слева, строки с элементами справа.
-enum MenuPage : uint8_t { MP_MAIN, MP_SCREEN, MP_SOUND, MP_SOURCE, MP_SLIDES, MP_COUNT };
+enum MenuPage : uint8_t { MP_MAIN, MP_SCREEN, MP_SOUND, MP_SOURCE, MP_SLIDES, MP_POWER, MP_NET, MP_COUNT };
 enum MenuAct : uint8_t {
   MA_NONE, MA_PAGE, MA_CLOSE,
   MA_VIEW, MA_PICKLOC, MA_AUTOLOC, MA_DEMO,
@@ -77,6 +88,8 @@ enum MenuAct : uint8_t {
   MA_SOUND, MA_VOL, MA_TEST_ALERT, MA_TEST_CLEAR,
   MA_SRC, MA_FALLBACK,
   MA_SLIDE_BIT,
+  MA_PW_VIEW, MA_PW_REGION, MA_PW_GROUP, MA_PW_STEP,
+  MA_NET_RECONNECT, MA_NET_PORTAL,
 };
 struct MenuHit {
   uint8_t act = MA_NONE;
@@ -92,6 +105,7 @@ void uiLocal(LGFX_Sprite& c, const UiCtx& u, const MapData& m, bool pick);
 void uiMenu(LGFX_Sprite& c, const UiCtx& u);
 void uiFx(LGFX_Sprite& c, const UiCtx& u);
 void uiFeed(LGFX_Sprite& c, const UiCtx& u);
+void uiPower(LGFX_Sprite& c, const UiCtx& u);
 void drawKindIcon(LGFX_Sprite& c, uint16_t bit, int cx, int cy, int s, uint16_t fg, uint16_t bg);
 void uiInfo(LGFX_Sprite& c, const String& title, const String& text, uint16_t bg);
 

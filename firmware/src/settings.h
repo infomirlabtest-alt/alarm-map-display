@@ -19,8 +19,11 @@ inline const char* srcName(uint8_t s) {
   return s < SRC_COUNT ? N[s] : "?";
 }
 
-enum SlideBit : uint8_t { SL_CLOCK = 1, SL_WEATHER = 2, SL_MAP = 4, SL_FX = 8, SL_FEED = 16 };
-constexpr uint8_t SL_ALL = 31;
+enum SlideBit : uint8_t { SL_CLOCK = 1, SL_WEATHER = 2, SL_MAP = 4, SL_FX = 8, SL_FEED = 16, SL_POWER = 32 };
+constexpr uint8_t SL_ALL = 63;
+constexpr int SL_COUNT = 6;
+
+enum PowerView : uint8_t { PV_MINE = 0, PV_ALL = 1 };
 
 struct Settings {
   String token;                       // токен alerts.in.ua
@@ -29,6 +32,10 @@ struct Settings {
   bool fallback = true;               // при сбое основного источника — siren.pp.ua
   uint8_t slides = SL_ALL;
   bool anim = true;                   // анимация смены экранов
+  uint8_t pwRegion = 0;               // PowerRegion: чей график отключений
+  String pwGroup;                     // очередь «4.1», пусто — не выбрана
+  uint8_t pwView = PV_MINE;           // моя очередь или таблица всех
+  String pwAddr;                      // адрес — только подпись на экране
   uint8_t viewMode = VIEW_LOCAL;      // что считать «тревогой» и что показывать
   uint8_t locMode = LOC_AUTO;         // как определять местоположение
   uint8_t manualUid = 31;             // область при LOC_OBLAST
@@ -46,6 +53,9 @@ struct Settings {
 
   void load();
   void save();
+  // Разовая просьба открыть точку настройки Wi-Fi после перезагрузки
+  static void requestPortal();
+  static bool takePortalRequest();
 };
 
 extern Settings settings;

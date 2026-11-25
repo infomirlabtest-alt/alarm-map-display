@@ -77,7 +77,7 @@ static int drawWrapped(LGFX_Sprite& c, const String& text, int x, int y, int w, 
 static void drawButton(LGFX_Sprite& c, const Rect& r, const char* label, bool on) {
   c.fillRoundRect(r.x, r.y, r.w, r.h, 12, on ? col::BTN_ON : col::BTN);
   c.drawRoundRect(r.x, r.y, r.w, r.h, 12, on ? col::ACCENT : col::EDGE_DIM);
-  useFont(c, r.w > 200 ? F_TEXT : F_SMALL);
+  useFont(c, r.w > 200 || strlen(label) <= 4 ? F_TEXT : F_SMALL);
   c.setTextDatum(DT::middle_center);
   c.setTextColor(col::TEXT);
   c.drawString(label, r.x + r.w / 2, r.y + r.h / 2);
@@ -735,7 +735,7 @@ void uiLocal(LGFX_Sprite& c, const UiCtx& u, const MapData& m, bool pick) {
 
 namespace {
 
-enum WKind : uint8_t { W_TAB, W_BUTTON, W_TOGGLE, W_SLIDER, W_STEPPER, W_RADIO, W_TEXT };
+enum WKind : uint8_t { W_TAB, W_BUTTON, W_TOGGLE, W_SLIDER, W_STEPPER, W_RADIO, W_TEXT, W_INFO };
 
 struct Widget {
   Rect r;
@@ -747,12 +747,20 @@ struct Widget {
 };
 
 constexpr int TAB_W = 190, CX = 205, CW = SCREEN_W - CX - 12, ROW0 = 50, ROW_H = 62, ROW_STEP = 71;
+constexpr int TAB_H = 46, TAB_STEP = 53;
 
 Rect row(int i) { return {CX, ROW0 + i * ROW_STEP, CW, ROW_H}; }
 Rect half(int i, int side) {
   Rect r = row(i);
   r.w = (CW - 10) / 2;
   if (side) r.x += r.w + 10;
+  return r;
+}
+
+Rect part(int i, int k, int n, int gap = 8) {  // k-я из n кнопок в строке
+  Rect r = row(i);
+  r.w = (CW - gap * (n - 1)) / n;
+  r.x += k * (r.w + gap);
   return r;
 }
 
@@ -789,11 +797,11 @@ std::vector<Widget> buildMenu(const UiCtx& u) {
     w.push_back(x);
     return w.back();
   };
-  w.reserve(16);
-  static const char* const TABS[MP_COUNT] = {"Основне", "Екран", "Звук", "Джерело", "Слайди"};
+  w.reserve(32);
+  static const char* const TABS[MP_COUNT] = {"Основне", "Екран", "Звук", "Джерело", "Слайди", "Світло", "Мережа"};
   for (int i = 0; i < MP_COUNT; ++i)
-    add({10, ROW0 + i * ROW_STEP, TAB_W - 20, ROW_H}, W_TAB, MA_PAGE, TABS[i], i).on = u.menuPage == i;
-  add({10, ROW0 + 5 * ROW_STEP, TAB_W - 20, ROW_H}, W_TAB, MA_CLOSE, "Закрити");
+    add({10, ROW0 + i * TAB_STEP, TAB_W - 20, TAB_H}, W_TAB, MA_PAGE, TABS[i], i).on = u.menuPage == i;
+  add({10, ROW0 + MP_COUNT * TAB_STEP, TAB_W - 20, TAB_H}, W_TAB, MA_CLOSE, "Закрити");
 
   switch (u.menuPage) {
     case MP_MAIN: {
@@ -855,8 +863,60 @@ std::vector<Widget> buildMenu(const UiCtx& u) {
       add(row(3), W_TOGGLE, MA_SLIDE_BIT, "Курс валют (НБУ, monobank)", SL_FX).on = settings.slides & SL_FX;
       add(row(4), W_TOGGLE, MA_SLIDE_BIT, "Повідомлення Повітряних сил (під час тривоги)", SL_FEED).on =
           settings.slides & SL_FEED;
-      add(row(5), W_TEXT, MA_NONE,
-          "Під час тривоги карта показується завжди. Хоча б один слайд лишається увімкненим.");
+      add(row(5), W_TOGGLE, MA_SLIDE_BIT, "Графік відключень світла", SL_POWER).on = settings.slides & SL_POWER;
+      break;
+    }
+    case MP_POWER: {
+      add(half(0, 0), W_BUTTON, MA_PW_VIEW, "Моя черга", PV_MINE).on = settings.pwView == PV_MINE;
+      add(half(0, 1), W_BUTTON, MA_PW_VIEW, "Усі черги", PV_ALL).on = settings.pwView == PV_ALL;
+      for (int i = 0; i < PR_COUNT; ++i)
+        add(part(1, i, PR_COUNT), W_BUTTON, MA_PW_REGION, powerRegionName(i), i).on = settings.pwRegion == i;
+      const int n = powerGroupCount(settings.pwRegion);
+      if (n <= 12) {
+        for (int i = 0; i < n; ++i) {
+          const String g = powerGroupName(settings.pwRegion, i);
+          add(part(2 + i / 6, i % 6, 6), W_BUTTON, MA_PW_GROUP, g, i).on = settings.pwGroup == g;
+        }
+      } else {
+        add(row(2), W_STEPPER, MA_PW_STEP, "Номер черги").text =
+            settings.pwGroup.length() ? settings.pwGroup : String("—");
+      }
+      String a = settings.pwAddr.length() ? "Адреса: " + settings.pwAddr : String("Адресу можна підписати у веб-налаштуваннях.");
+      add(row(4), W_TEXT, MA_NONE,
+          settings.pwGroup.length() ? a : "Оберіть чергу. Дізнатися її за адресою: посилання на сайт ДТЕК є у веб-налаштуваннях.");
+      String st = "Графік ще не завантажено.";
+      if (!(settings.slides & SL_POWER)) st = "Слайд вимкнено у вкладці «Слайди» — графік не завантажується.";
+      else if (u.power && u.power->ok) st = "ДТЕК оновив " + u.power->dtekUpdate + ", перевірено " + fmtClock(u.power->srcUpdated) + ".";
+      add(row(5), W_TEXT, MA_NONE, st + " Це план: аварійні відключення в ньому не видно.");
+      break;
+    }
+    case MP_NET: {
+      int i = 0;
+      auto info = [&](const char* label, const String& text) {
+        add({CX, ROW0 + i++ * 40, CW, 36}, W_INFO, MA_NONE, label).text = text;
+      };
+      const NetInfo& n = u.net;
+      info("Мережа", u.wifiOk ? u.ssid + "  ·  канал " + String(u.channel) : String("немає зв'язку"));
+      if (u.wifiOk) {
+        const char* q = u.rssi > -55 ? "відмінний" : u.rssi > -65 ? "добрий" : u.rssi > -75 ? "слабкий" : "дуже слабкий";
+        info("Сигнал", String(u.rssi) + " dBm, " + q);
+      } else {
+        info("Спроби", String(n.tries) + (n.failReason ? ", " + netReasonText(n.failReason) : String()));
+      }
+      info("IP-адреса", u.wifiOk ? u.ip : String("—"));
+      info("Шлюз, DNS", u.wifiOk ? u.gateway + ",  " + u.dns : String("—"));
+      info("MAC", u.mac);
+      info(n.up ? "На зв'язку" : "Без зв'язку",
+           fmtDuration((millis() - (n.up ? n.upSinceMs : n.downSinceMs)) / 1000) +
+               (u.alertsAgeS >= 0 ? ",  тривоги оновлено " + (u.alertsAgeS < 120 ? String(u.alertsAgeS) + " с" : fmtDuration(u.alertsAgeS)) + " тому" : String()));
+      info("Обриви", n.losses ? String(n.losses) + ",  останній " + fmtClock(n.lossAt) + ": " + netReasonText(n.lossReason) : String("не було"));
+      const int by = ROW0 + 7 * 40 + 6;
+      Rect b0 = half(0, 0), b1 = half(0, 1);
+      b0.y = b1.y = by;
+      add(b0, W_BUTTON, MA_NET_RECONNECT, "Перепідключити");
+      add(b1, W_BUTTON, MA_NET_PORTAL, u.netConfirm ? "Натисніть ще раз" : "Змінити мережу Wi-Fi").on = u.netConfirm;
+      add({CX, by + 66, CW, 50}, W_TEXT, MA_NONE,
+          "Зміна мережі: екран створить точку " + String(AP_NAME) + " на 5 хв, підключіться до неї телефоном. Стара мережа збережеться.");
       break;
     }
   }
@@ -947,6 +1007,17 @@ void drawWidget(LGFX_Sprite& c, const Widget& w) {
       c.drawString(w.text.c_str(), r.x + 56, r.y + 44);
       break;
     }
+    case W_INFO: {
+      c.fillRoundRect(r.x, r.y, r.w, r.h, 10, col::PANEL);
+      c.setTextDatum(DT::middle_left);
+      useFont(c, F_SMALL);
+      c.setTextColor(col::DIM);
+      c.drawString(w.label.c_str(), r.x + 14, r.y + r.h / 2);
+      useFont(c, c.textWidth(w.text.c_str()) > 360 ? F_SMALL : F_TEXT);
+      c.setTextColor(col::TEXT);
+      c.drawString(w.text.c_str(), r.x + 130, r.y + r.h / 2);
+      break;
+    }
     case W_TEXT: {
       useFont(c, F_SMALL);
       c.setTextDatum(DT::top_left);
@@ -982,6 +1053,7 @@ MenuHit uiMenuHit(const UiCtx& u, int x, int y) {
         else if (stepBtn(w.r, 1).hit(x, y)) h.value = 1;
         else h.act = MA_NONE;
         break;
+      case W_INFO:
       case W_TEXT: h.act = MA_NONE; break;
       default: break;
     }
@@ -1166,4 +1238,229 @@ void uiFeed(LGFX_Sprite& c, const UiCtx& u) {
   String foot = "t.me/kpszsu  ·  оновлено " + fmtClock(u.feed->updated);
   if (u.myLabel.length()) foot += "  ·  червоним — про вашу область";
   c.drawString(foot.c_str(), SCREEN_W / 2, 462);
+}
+
+// ---------------------------------------------------------------- графики отключений света
+
+static const uint16_t PW_ON = col::rgb(46, 110, 60), PW_OFF_HI = col::rgb(196, 60, 50),
+                      PW_MAYBE = col::rgb(190, 140, 30), PW_NONE = col::rgb(24, 29, 36);
+
+static uint16_t slotColor(uint8_t s) {
+  return s == PS_ON ? PW_ON : s == PS_OFF ? PW_OFF_HI : s == PS_MAYBE ? PW_MAYBE : PW_NONE;
+}
+
+static String halfClock(int half) {
+  char b[8];
+  snprintf(b, sizeof b, "%02d:%02d", half / 2, half % 2 * 30);
+  return b;
+}
+
+// «08:00–11:00, 18:00–21:00»
+static String offList(const PowerDay& d, int g) {
+  String s;
+  for (int h = 0; h < 48;) {
+    const uint8_t st = d.at(g, h);
+    if (st != PS_OFF && st != PS_MAYBE) {
+      ++h;
+      continue;
+    }
+    int e = h;
+    while (e < 48 && d.at(g, e) == st) ++e;
+    if (s.length()) s += ",  ";
+    s += halfClock(h) + "–" + halfClock(e);
+    if (st == PS_MAYBE) s += " (можливо)";
+    h = e;
+  }
+  return s;
+}
+
+static bool dayKnown(const PowerDay& d, int g) {
+  for (int h = 0; h < 48; ++h)
+    if (d.at(g, h) != PS_UNKNOWN) return true;
+  return false;
+}
+
+static void powerBar(LGFX_Sprite& c, const PowerDay* d, int g, int x, int y, int w, int h, int nowHalf, bool labels) {
+  c.fillRect(x, y, w, h, PW_NONE);
+  if (d)
+    for (int i = 0; i < 48; ++i) {
+      const int x0 = x + i * w / 48, x1 = x + (i + 1) * w / 48;
+      c.fillRect(x0, y, x1 - x0, h, slotColor(d->at(g, i)));
+    }
+  for (int i = 1; i < 24; ++i) c.drawFastVLine(x + i * w / 24, y, h, col::BG);
+  if (labels) {
+    useFont(c, F_SMALL);
+    c.setTextDatum(DT::top_center);
+    c.setTextColor(col::DIM);
+    for (int i = 0; i <= 24; i += 3) c.drawString(String(i).c_str(), x + i * w / 24, y + h + 5);
+  }
+  if (nowHalf >= 0) {
+    const time_t now = time(nullptr);
+    tm t;
+    localtime_r(&now, &t);
+    const int nx = x + (t.tm_hour * 60 + t.tm_min) * w / 1440;
+    c.fillRect(nx - 1, y - 5, 3, h + 10, col::WHITE);
+  }
+}
+
+static void powerFooter(LGFX_Sprite& c, const UiCtx& u) {
+  const Power& p = *u.power;
+  useFont(c, F_SMALL);
+  c.setTextDatum(DT::middle_center);
+  const bool stale = timeValid() && p.srcUpdated && time(nullptr) - p.srcUpdated > POWER_STALE_S;
+  c.setTextColor(stale ? col::YEL : col::DIM);
+  String s = stale ? "Увага: джерело не оновлювалось " + fmtDuration(time(nullptr) - p.srcUpdated)
+                   : "За графіком ДТЕК від " + p.dtekUpdate + "  ·  аварійні відключення тут не видно";
+  c.drawString(s.c_str(), SCREEN_W / 2, 464);
+}
+
+static void powerMine(LGFX_Sprite& c, const UiCtx& u, int g) {
+  const Power& p = *u.power;
+  const time_t now = time(nullptr);
+  tm t;
+  localtime_r(&now, &t);
+  const int half = t.tm_hour * 2 + (t.tm_min >= 30);
+  const PowerDay* today = p.day(powerYmd(now));
+  t.tm_mday += 1;
+  t.tm_hour = 12;
+  t.tm_isdst = -1;
+  const PowerDay* tom = p.day(powerYmd(mktime(&t)));
+  if (tom && !dayKnown(*tom, g)) tom = nullptr;
+  const uint8_t st = today ? today->at(g, half) : (uint8_t)PS_UNKNOWN;
+
+  // крупно: что сейчас и когда изменится
+  const uint16_t bg = st == PS_ON ? col::rgb(22, 66, 38) : st == PS_OFF ? col::rgb(92, 26, 24)
+                      : st == PS_MAYBE ? col::rgb(84, 62, 12) : col::PANEL;
+  c.fillRoundRect(12, 50, SCREEN_W - 24, 108, 14, bg);
+  c.setTextDatum(DT::middle_left);
+  useFont(c, F_BIG);
+  c.setTextColor(col::WHITE);
+  c.drawString(st == PS_ON ? "Світло є" : st == PS_OFF ? "Світла немає" : st == PS_MAYBE ? "Можливе відключення" : "Немає даних",
+               34, 90);
+  int next = -1;
+  if (st != PS_UNKNOWN) {
+    for (int i = half + 1; i < 96; ++i) {
+      const PowerDay* d = i < 48 ? today : tom;
+      const uint8_t s = d ? d->at(g, i % 48) : (uint8_t)PS_UNKNOWN;
+      if (s == PS_UNKNOWN) break;
+      if (s != st) {
+        next = i;
+        break;
+      }
+    }
+  }
+  String line;
+  localtime_r(&now, &t);
+  if (next >= 0) {
+    const long mins = next * 30L - (t.tm_hour * 60 + t.tm_min);
+    const char* what = st == PS_ON ? "До відключення " : st == PS_OFF ? "До увімкнення " : "Зміна через ";
+    line = String(what) + fmtDuration(mins * 60) + "  (" + (next >= 48 ? "завтра о " : "о ") + halfClock(next % 48) + ")";
+  } else if (st == PS_ON) {
+    line = tom ? "До кінця завтрашнього дня відключень не заплановано" : "Сьогодні відключень більше не заплановано";
+  } else if (st == PS_UNKNOWN) {
+    line = "Графік на сьогодні ще не опубліковано";
+  }
+  useFont(c, F_TEXT);
+  c.setTextColor(col::TEXT);
+  c.drawString(line.c_str(), 36, 134);
+
+  // сутки: сегодня и завтра
+  auto dayRow = [&](int y, const char* title, const PowerDay* d, int nh) {
+    useFont(c, F_TEXT);
+    c.setTextDatum(DT::middle_left);
+    c.setTextColor(col::TEXT);
+    c.drawString(title, 24, y + 12);
+    String s = d ? offList(*d, g) : String("графік ще не опубліковано");
+    if (d && !s.length()) s = "без відключень";
+    c.setTextColor(d && offList(*d, g).length() ? col::rgb(255, 150, 135) : col::DIM);
+    if (c.textWidth(s.c_str()) > SCREEN_W - 150) useFont(c, F_SMALL);
+    c.drawString(s.c_str(), 130, y + 12);
+    powerBar(c, d, g, 24, y + 32, SCREEN_W - 48, 36, nh, true);
+  };
+  dayRow(168, "Сьогодні", today, half);
+  dayRow(272, "Завтра", tom, -1);
+
+  if (p.notice.length()) {  // объявление ДТЕК: там бывает «графіки не діють»
+    useFont(c, F_SMALL);
+    c.setTextDatum(DT::top_left);
+    c.setTextColor(col::rgb(230, 200, 130));
+    drawWrapped(c, p.notice, 24, 374, SCREEN_W - 48, 20, 4);
+  }
+}
+
+static void powerAll(LGFX_Sprite& c, const UiCtx& u, int mine) {
+  const Power& p = *u.power;
+  const time_t now = time(nullptr);
+  tm t;
+  localtime_r(&now, &t);
+  const int half = t.tm_hour * 2 + (t.tm_min >= 30);
+  // страницы: по 12 очередей, сегодня и (если есть) завтра
+  const PowerDay* days[2] = {p.day(powerYmd(now)), nullptr};
+  t.tm_mday += 1;
+  t.tm_hour = 12;
+  t.tm_isdst = -1;
+  days[1] = p.day(powerYmd(mktime(&t)));
+  const int n = powerGroupCount(p.region), per = 12, gp = (n + per - 1) / per;
+  const int pages = gp * (days[1] ? 2 : 1), page = u.powerPage % pages;
+  const bool tomorrow = page >= gp;
+  const PowerDay* d = days[tomorrow];
+  const int first = page % gp * per;
+
+  useFont(c, F_TEXT);
+  c.setTextDatum(DT::middle_left);
+  c.setTextColor(tomorrow ? col::YEL : col::TEXT);
+  c.drawString(tomorrow ? "Завтра" : "Сьогодні", 14, 58);
+  if (!d) {
+    useFont(c, F_TITLE);
+    c.setTextDatum(DT::middle_center);
+    c.setTextColor(col::DIM);
+    c.drawString("Графік на сьогодні ще не опубліковано", SCREEN_W / 2, SCREEN_H / 2);
+    return;
+  }
+  const int x = 110, w = SCREEN_W - x - 16, y0 = 72, rh = 31;
+  useFont(c, F_SMALL);
+  c.setTextDatum(DT::middle_center);
+  c.setTextColor(col::DIM);
+  for (int i = 0; i <= 24; i += 2) c.drawString(String(i).c_str(), x + i * w / 24, 60);
+  for (int k = 0; k < per && first + k < n; ++k) {
+    const int g = first + k, y = y0 + k * rh;
+    const bool me = g == mine;
+    if (me) c.fillRoundRect(8, y - 1, SCREEN_W - 16, rh, 6, col::BTN_ON);
+    useFont(c, F_TEXT);
+    c.setTextDatum(DT::middle_left);
+    c.setTextColor(me ? col::WHITE : col::TEXT);
+    c.drawString(powerGroupName(p.region, g).c_str(), 22, y + rh / 2 - 1);
+    if (!tomorrow) c.fillCircle(90, y + rh / 2 - 1, 6, slotColor(d->at(g, half)));
+    powerBar(c, d, g, x, y + 3, w, rh - 8, -1, false);
+  }
+  if (!tomorrow) {
+    localtime_r(&now, &t);
+    const int nx = x + (t.tm_hour * 60 + t.tm_min) * w / 1440;
+    c.fillRect(nx - 1, y0 - 2, 2, per * rh, col::WHITE);
+  }
+}
+
+void uiPower(LGFX_Sprite& c, const UiCtx& u) {
+  c.fillScreen(col::BG);
+  const bool ok = u.power && u.power->ok && timeValid();
+  const int g = powerGroupIndex(settings.pwRegion, settings.pwGroup);
+  const bool all = settings.pwView == PV_ALL || g < 0;
+  String title = all ? String("Відключення світла: ") + powerRegionName(settings.pwRegion)
+                     : "Світло: черга " + settings.pwGroup;
+  if (!all && settings.pwAddr.length()) {
+    useFont(c, F_TEXT);
+    const String full = title + "  ·  " + settings.pwAddr;
+    if (c.textWidth(full.c_str()) < 440) title = full;
+  }
+  uiTopBar(c, u, title, col::TEXT);
+  if (!ok) {
+    useFont(c, F_TITLE);
+    c.setTextDatum(DT::middle_center);
+    c.setTextColor(col::DIM);
+    c.drawString("Завантаження графіка…", SCREEN_W / 2, SCREEN_H / 2);
+    return;
+  }
+  if (all) powerAll(c, u, g);
+  else powerMine(c, u, g);
+  powerFooter(c, u);
 }

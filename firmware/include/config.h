@@ -1,7 +1,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION "1.2.0"
+#define FW_VERSION "1.3.0"
 
 #ifndef BUZZER_PIN
 #define BUZZER_PIN 17
@@ -28,6 +28,8 @@ constexpr uint32_t FEED_POLL_FAST_MS = 60UL * 1000;
 constexpr uint32_t FEED_POLL_MS = 5UL * 60 * 1000;
 constexpr time_t FEED_MAX_AGE_S = 3 * 3600;   // старше — не показываем
 constexpr time_t FEED_SLIDE_AGE_S = 2 * 3600; // слайд в ротации, если есть сообщение не старше
+constexpr uint32_t POWER_POLL_MS = 10UL * 60 * 1000;  // графики отключений
+constexpr time_t POWER_STALE_S = 3 * 3600;             // источник давно не обновлялся — предупредить
 constexpr uint32_t GEO_RETRY_MS = 5UL * 60 * 1000;
 
 constexpr const char* TZ_INFO = "EET-2EEST,M3.5.0/3,M10.5.0/4";  // Europe/Kyiv

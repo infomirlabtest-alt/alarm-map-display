@@ -9,6 +9,8 @@
 #include "audio.h"
 #include "config.h"
 #include "mapdata.h"
+#include "netmon.h"
+#include "power.h"
 #include "settings.h"
 #include "shared.h"
 
@@ -70,7 +72,16 @@ static void handleRoot() {
   h += FPSTR(CSS);
   h += "<title>Карта тривог</title><h1>Карта тривог <span class=muted>v" FW_VERSION "</span></h1>";
   h += "<p class=muted>IP: " + WiFi.localIP().toString() + " · Wi-Fi: " + esc(WiFi.SSID()) + " (" +
-       String(WiFi.RSSI()) + " dBm)<br>Локація: ";
+       String(WiFi.RSSI()) + " dBm, канал " + String(WiFi.channel()) + ") · MAC: " + WiFi.macAddress() +
+       "<br>Шлюз: " + WiFi.gatewayIP().toString() + " · DNS: " + WiFi.dnsIP().toString();
+  {
+    const NetInfo n = netInfo();
+    h += " · на зв'язку " + String((millis() - n.upSinceMs) / 60000) + " хв · обривів: " + String(n.losses);
+    if (n.losses) h += " (останній: " + netReasonText(n.lossReason) + ")";
+    if (n.bootCause == NB_WIFI_LOST) h += " · перезавантажено через втрату Wi-Fi: " + netReasonText(n.bootReason);
+    else if (n.bootCause == NB_NET_STUCK) h += " · перезавантажено: мережева задача зависла";
+  }
+  h += "<br>Локація: ";
   if (geoOk) h += String(lat, 4) + ", " + String(lon, 4) + " — " + esc(src);
   else h += "не визначена";
   h += "<br>Тривоги: " + String(srcName(active)) + " — " + st(active);
@@ -105,12 +116,26 @@ static void handleRoot() {
   h += "</select></label><label>Тривалість слайду, с <input type=number min=3 max=120 name=slide value=" +
        String(settings.slideSec) + "></label><p>Слайди у спокійний час:</p><div class=grid>";
   static const char* const SL_NAMES[] = {"Годинник і дата", "Погода", "Карта України", "Курс валют",
-                                         "Повідомлення Повітряних сил (під час тривоги)"};
-  for (int i = 0; i < 5; ++i)
+                                         "Повідомлення Повітряних сил (під час тривоги)", "Графік відключень світла"};
+  for (int i = 0; i < SL_COUNT; ++i)
     h += "<label><input type=checkbox name=sl" + String(i) + chk(settings.slides >> i & 1) + "> " + SL_NAMES[i] +
          "</label>";
   h += "</div><label><input type=checkbox name=anim" + chk(settings.anim) +
        "> Анімація зміни екранів</label></fieldset>";
+
+  h += "<fieldset><legend>Світло: графік відключень</legend><label>Показувати<select name=pwview>";
+  h += "<option value=0" + sel(settings.pwView == PV_MINE) + ">Мою чергу</option><option value=1" +
+       sel(settings.pwView == PV_ALL) + ">Таблицю всіх черг</option></select></label>";
+  h += "<div class=row><label>Область<select name=pwreg>";
+  for (int i = 0; i < PR_COUNT; ++i)
+    h += "<option value=" + String(i) + sel(settings.pwRegion == i) + ">" + powerRegionName(i) + "</option>";
+  h += "</select></label><label>Черга, напр. 4.1 <input type=text name=pwgrp maxlength=5 pattern='[0-9]{1,2}\\.[0-9]' value='" +
+       esc(settings.pwGroup) + "' placeholder='не обрано'></label></div>";
+  h += "<label>Адреса (лише підпис на екрані)<input type=text name=pwaddr maxlength=60 value=\"" + esc(settings.pwAddr) +
+       "\"></label><p class=muted>Черга за адресою — на сайті ДТЕК: ";
+  for (int i = 0; i < PR_COUNT; ++i)
+    h += String("<a target=_blank rel=noopener href='") + powerRegionUrl(i) + "'>" + powerRegionName(i) + "</a> ";
+  h += "<br>Черги 1.1–6.2 (Київ: 1.1–60.1). Це план, аварійні відключення в ньому не видно.</p></fieldset>";
 
   h += "<fieldset><legend>Локація</legend><label>Спосіб<select name=loc>";
   h += "<option value=0" + sel(settings.locMode == 0) + ">Автоматично (Wi-Fi, потім IP)</option>";
@@ -160,7 +185,7 @@ static void handleRoot() {
          "<button class=sec name=s value=1>Тест: тривога у вас</button>"
          "<button class=sec name=s value=2>Тест: відбій</button></form>";
   h += "<p><a href=/update>Оновлення прошивки / карт</a> · <a href=/api/state>Стан (JSON)</a></p>";
-  h += "<p class=muted>Дані тривог: alerts.in.ua, ukrainealarm.com, siren.pp.ua · Курси: НБУ, monobank · Повідомлення: t.me/kpszsu · Погода: Open-Meteo · Геолокація: BeaconDB, ip-api.com · "
+  h += "<p class=muted>Дані тривог: alerts.in.ua, ukrainealarm.com, siren.pp.ua · Курси: НБУ, monobank · Повідомлення: t.me/kpszsu · Відключення: ДТЕК через outage-data-ua · Погода: Open-Meteo · Геолокація: BeaconDB, ip-api.com · "
        "Карти: © OpenStreetMap contributors (ODbL)</p>";
   server.send(200, "text/html; charset=utf-8", h);
 }
@@ -192,10 +217,19 @@ static void handleSave() {
   settings.alertSrc = constrain(server.arg("src").toInt(), 0, SRC_COUNT - 1);
   settings.fallback = server.hasArg("fb");
   uint8_t slides = 0;
-  for (int i = 0; i < 5; ++i)
+  for (int i = 0; i < SL_COUNT; ++i)
     if (server.hasArg("sl" + String(i))) slides |= 1 << i;
   settings.slides = slides ? slides : SL_CLOCK;
   settings.anim = server.hasArg("anim");
+  if (server.hasArg("pwreg")) {
+    settings.pwRegion = constrain(server.arg("pwreg").toInt(), 0, PR_COUNT - 1);
+    settings.pwView = server.arg("pwview").toInt() ? PV_ALL : PV_MINE;
+    String g = server.arg("pwgrp");
+    g.trim();
+    settings.pwGroup = powerGroupIndex(settings.pwRegion, g) >= 0 ? g : String();
+    settings.pwAddr = server.arg("pwaddr");
+    settings.pwAddr.trim();
+  }
   settings.demo = server.hasArg("demo");
   settings.viewMode = server.arg("view").toInt() ? VIEW_LOCAL : VIEW_UKRAINE;
   settings.slideSec = constrain(server.arg("slide").toInt(), 3, 120);
@@ -254,6 +288,11 @@ static void handleState() {
       o["key"] = s.titleKey;
     }
     d["weatherTemp"] = sh.weather.temp;
+    JsonObject pw = d["power"].to<JsonObject>();
+    pw["ok"] = sh.power.ok;
+    pw["region"] = powerRegionName(sh.power.region);
+    pw["days"] = sh.power.days.size();
+    pw["dtek"] = sh.power.dtekUpdate;
   }
   d["heap"] = ESP.getFreeHeap();
   d["psram"] = ESP.getFreePsram();

@@ -3,6 +3,7 @@
 #include <Preferences.h>
 
 #include "config.h"
+#include "power.h"
 
 Settings settings;
 
@@ -14,7 +15,13 @@ void Settings::load() {
   alertSrc = p.getUChar("src", alertSrc);
   fallback = p.getBool("fb", fallback);
   slides = p.getUChar("slides", slides);
-  if (p.getUChar("slv", 0) < 1) slides |= SL_FEED;  // слайд появился в 1.2 — включить у старых настроек
+  const uint8_t slv = p.getUChar("slv", 0);
+  if (slv < 1) slides |= SL_FEED;   // слайд появился в 1.2 — включить у старых настроек
+  if (slv < 2) slides |= SL_POWER;  // появился в 1.3
+  pwRegion = p.getUChar("pwreg", pwRegion);
+  pwGroup = p.getString("pwgrp", pwGroup);
+  pwView = p.getUChar("pwview", pwView);
+  pwAddr = p.getString("pwaddr", pwAddr);
   anim = p.getBool("anim", anim);
   viewMode = p.getUChar("view", viewMode);
   locMode = p.getUChar("loc", locMode);
@@ -33,6 +40,8 @@ void Settings::load() {
   p.end();
   if (slideSec < 3) slideSec = 3;
   if (brightness < BRIGHT_MIN_DAY) brightness = BRIGHT_MIN_DAY;
+  if (pwRegion >= PR_COUNT) pwRegion = PR_ODESA;
+  if (powerGroupIndex(pwRegion, pwGroup) < 0) pwGroup = "";
   if (alertSrc >= SRC_COUNT) alertSrc = SRC_AUTO;
   if (!(slides & SL_ALL)) slides = SL_CLOCK;
 }
@@ -45,7 +54,11 @@ void Settings::save() {
   p.putUChar("src", alertSrc);
   p.putBool("fb", fallback);
   p.putUChar("slides", slides);
-  p.putUChar("slv", 1);
+  p.putUChar("slv", 2);
+  p.putUChar("pwreg", pwRegion);
+  p.putString("pwgrp", pwGroup);
+  p.putUChar("pwview", pwView);
+  p.putString("pwaddr", pwAddr);
   p.putBool("anim", anim);
   p.putUChar("view", viewMode);
   p.putUChar("loc", locMode);
@@ -62,4 +75,20 @@ void Settings::save() {
   p.putBool("demo", demo);
   p.putULong("ignore", ignoreMask);
   p.end();
+}
+
+void Settings::requestPortal() {
+  Preferences p;
+  p.begin("amap", false);
+  p.putBool("portal", true);
+  p.end();
+}
+
+bool Settings::takePortalRequest() {
+  Preferences p;
+  p.begin("amap", false);
+  const bool v = p.getBool("portal", false);
+  if (v) p.putBool("portal", false);
+  p.end();
+  return v;
 }

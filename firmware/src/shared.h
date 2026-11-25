@@ -5,6 +5,7 @@
 #include "alerts.h"
 #include "feed.h"
 #include "fx.h"
+#include "power.h"
 #include "settings.h"
 #include "weather.h"
 
@@ -27,6 +28,10 @@ struct Shared {
   uint8_t alertSrc = SRC_AUTO;
   bool fallback = true;
   bool wantFx = true;
+
+  bool wantPower = true;
+  uint8_t powerRegion = 0;
+  Power power;
 
   SrcState src[SRC_COUNT];
   uint8_t primary = SRC_SIREN;  // какой источник выбран (SRC_AUTO уже раскрыт)
