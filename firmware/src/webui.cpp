@@ -293,6 +293,8 @@ static void handleState() {
     pw["region"] = powerRegionName(sh.power.region);
     pw["days"] = sh.power.days.size();
     pw["dtek"] = sh.power.dtekUpdate;
+    pw["mirror"] = powerMirror();
+    pw["srcAgeMin"] = sh.power.srcUpdated ? (long)((time(nullptr) - sh.power.srcUpdated) / 60) : -1L;
   }
   d["heap"] = ESP.getFreeHeap();
   d["psram"] = ESP.getFreePsram();

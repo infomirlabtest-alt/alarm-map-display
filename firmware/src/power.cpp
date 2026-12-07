@@ -55,15 +55,37 @@ static void hourSlots(const char* v, uint8_t& a, uint8_t& b) {
   else if (!strcmp(v, "msecond")) a = PS_ON, b = PS_MAYBE;
 }
 
+// Репозиторий-источник уже раз пропадал (Baskerville42 удалён в 12.2026) — держим зеркала
+static const char* const MIRRORS[] = {
+    "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/",
+    "https://raw.githubusercontent.com/osinniy/outage-data-ua-clean/main/data/",
+};
+static constexpr int MIRROR_COUNT = sizeof MIRRORS / sizeof MIRRORS[0];
+static int g_mirror = 0;  // последнее рабочее зеркало пробуем первым
+
+int powerMirror() { return g_mirror; }
+
+static bool fetchFrom(const char* base, uint8_t region, Power& out);
+
 bool fetchPower(uint8_t region, Power& out) {
   if (region >= PR_COUNT) return false;
+  for (int k = 0; k < MIRROR_COUNT; ++k) {
+    const int m = (g_mirror + k) % MIRROR_COUNT;
+    if (fetchFrom(MIRRORS[m], region, out)) {
+      g_mirror = m;
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool fetchFrom(const char* base, uint8_t region, Power& out) {
   WiFiClientSecure client;
   client.setInsecure();
   HTTPClient http;
   http.useHTTP10(true);
   http.setTimeout(15000);
-  const String url =
-      String("https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/") + REG[region].id + ".json";
+  const String url = String(base) + REG[region].id + ".json";
   if (!http.begin(client, url)) return false;
   http.setUserAgent("AlarmMapDisplay/" FW_VERSION);
   const int code = http.GET();

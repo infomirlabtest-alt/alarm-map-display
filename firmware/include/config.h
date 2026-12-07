@@ -1,7 +1,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION "1.3.0"
+#define FW_VERSION "1.3.1"
 
 #ifndef BUZZER_PIN
 #define BUZZER_PIN 17

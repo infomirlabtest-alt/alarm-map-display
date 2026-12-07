@@ -4,7 +4,7 @@
 #include <vector>
 
 // Графики отключений электричества (по очередям). Данные ДТЕК из открытого репозитория
-// github.com/Baskerville42/outage-data-ua. Это план: аварийные отключения в нём не видны.
+// github.com/uapowerguardkit/outage-data-ua (запасное зеркало — osinniy/outage-data-ua-clean). Это план: аварийные отключения в нём не видны.
 enum PowerRegion : uint8_t { PR_ODESA, PR_KYIV, PR_KYIV_REGION, PR_DNIPRO, PR_COUNT };
 enum PowerSlot : uint8_t { PS_UNKNOWN, PS_ON, PS_OFF, PS_MAYBE };
 
@@ -42,3 +42,4 @@ struct Power {
 
 int powerYmd(time_t t);
 bool fetchPower(uint8_t region, Power& out);
+int powerMirror();  // 0 — основной источник, 1 — зеркало
