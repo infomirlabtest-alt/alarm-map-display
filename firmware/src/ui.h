@@ -36,6 +36,7 @@ constexpr uint16_t DIM = rgb(140, 150, 162);
 constexpr uint16_t EDGE = rgb(95, 125, 110);
 constexpr uint16_t EDGE_DIM = rgb(48, 66, 58);
 constexpr uint16_t CALM = rgb(30, 62, 45);
+constexpr uint16_t NODATA = rgb(62, 66, 72);
 constexpr uint16_t FULL = rgb(211, 47, 47);
 constexpr uint16_t PART = rgb(239, 108, 0);
 constexpr uint16_t YEL = rgb(249, 168, 37);
@@ -69,6 +70,8 @@ struct UiCtx {
   uint8_t primarySrc = 0, activeSrc = 0;
   int srcHttp[SRC_COUNT] = {};
   bool hasToken = false, hasKey = false;
+  bool noData = false;      // источники тревог давно не отвечают
+  time_t lastDataAt = 0;    // когда был последний ответ (0 — не было)
   const Power* power = nullptr;
   int powerPage = 0;
   // вкладка «Мережа»

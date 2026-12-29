@@ -261,7 +261,8 @@ static void drawWeatherIcon(LGFX_Sprite& c, int cx, int cy, int s, int code, boo
 }
 
 uint16_t oblastColor(const AlertSnapshot& al, int uid) {
-  if (!al.valid || uid < 0 || uid >= MAX_UID || !al.level[uid]) return col::CALM;
+  if (!al.valid) return col::NODATA;  // не зелёный: «нет данных» — это не «спокойно»
+  if (uid < 0 || uid >= MAX_UID || !al.level[uid]) return col::CALM;
   if (al.yellowOnly[uid]) return col::YEL;
   return al.level[uid] == 2 ? col::FULL : col::PART;
 }
@@ -292,7 +293,45 @@ uint8_t localRegionLevel(const AlertSnapshot& al, const MapData& m, int idx) {
   return 0;
 }
 
+// «о 17:43» или «28.12 о 17:43», если не сегодня
+static String lastDataText(const UiCtx& u) {
+  if (!u.lastDataAt) return "";
+  const time_t now = time(nullptr);
+  tm a, b;
+  localtime_r(&now, &a);
+  localtime_r(&u.lastDataAt, &b);
+  String s;
+  if (a.tm_yday != b.tm_yday || a.tm_year != b.tm_year) {
+    char d[12];
+    snprintf(d, sizeof d, "%d.%02d ", b.tm_mday, b.tm_mon + 1);
+    s = d;
+  }
+  return s + "о " + fmtClock(u.lastDataAt);
+}
+
+// Плашка поверх серой карты
+static void drawNoData(LGFX_Sprite& c, const UiCtx& u) {
+  const int w = 460, h = 118, x = MAP_X + (MAP_W - w) / 2, y = MAP_Y + (MAP_H - h) / 2;
+  c.fillRoundRect(x, y, w, h, 16, col::BAR);
+  c.drawRoundRect(x, y, w, h, 16, col::YEL);
+  c.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 15, col::YEL);
+  c.setTextDatum(DT::middle_center);
+  useFont(c, F_BIG);
+  c.setTextColor(col::WHITE);
+  c.drawString(u.noData ? "Немає даних" : "Завантаження…", x + w / 2, y + 44);
+  useFont(c, F_TEXT);
+  c.setTextColor(col::DIM);
+  const String last = lastDataText(u);
+  c.drawString(last.length() ? ("Остання відповідь " + last).c_str() : "Очікую дані про тривоги", x + w / 2, y + 90);
+}
+
 static String statusText(const UiCtx& u, uint16_t& color) {
+  if (u.noData) {
+    color = col::rgb(150, 100, 20);
+    String last = lastDataText(u);
+    last.replace("о ", "");
+    return last.length() ? "Немає даних про тривоги з " + last : String("Немає даних про тривоги");
+  }
   if (u.alertError.length()) {
     color = col::YEL;
     return u.alertError;
@@ -375,7 +414,7 @@ static void drawMapBackdrop(LGFX_Sprite& c, const UiCtx& u) {
   const int ox = (SCREEN_W - MAP_W) / 2, oy = MAP_Y;
   for (size_t i = 0; i < m.size(); ++i) {
     const int uid = m[i].uid;
-    uint16_t cl = col::rgb(17, 27, 23);
+    uint16_t cl = al.valid ? col::rgb(17, 27, 23) : col::rgb(26, 28, 31);
     if (al.valid && uid < MAX_UID && al.level[uid]) {
       if (al.yellowOnly[uid]) cl = col::rgb(66, 50, 14);
       else cl = al.level[uid] == 2 ? col::rgb(78, 22, 22) : col::rgb(76, 40, 10);
@@ -501,6 +540,7 @@ void uiUkraine(LGFX_Sprite& c, const UiCtx& u, bool pick) {
   uint16_t tc = col::TEXT;
   String title;
   if (pick) title = "Торкніться вашої області";
+  else if (u.noData) title = "Немає даних про тривоги", tc = col::YEL;
   else if (!u.al || !u.al->valid) title = "Карта тривог";
   else {
     const int n = u.al->activeOblasts();
@@ -513,7 +553,8 @@ void uiUkraine(LGFX_Sprite& c, const UiCtx& u, bool pick) {
   const MapData& m = *u.ua;
   static const AlertSnapshot empty;
   const AlertSnapshot& al = u.al ? *u.al : empty;
-  for (size_t i = 0; i < m.size(); ++i) m.fill(c, i, oblastColor(al, m[i].uid), MAP_X, MAP_Y);
+  for (size_t i = 0; i < m.size(); ++i)
+    m.fill(c, i, pick && !al.valid ? col::CALM : oblastColor(al, m[i].uid), MAP_X, MAP_Y);
   for (size_t i = 0; i < m.size(); ++i) m.outline(c, i, col::EDGE, MAP_X, MAP_Y);
   if (u.myUid >= 0) {
     const int mi = m.findUid(u.myUid, L_OBLAST);
@@ -531,6 +572,8 @@ void uiUkraine(LGFX_Sprite& c, const UiCtx& u, bool pick) {
     for (size_t i = 0; i < m.size(); ++i)
       drawLabel(c, m[i].shortName.c_str(), MAP_X + m[i].lx, MAP_Y + m[i].ly, col::TEXT);
   }
+
+  if (!pick && !al.valid) drawNoData(c, u);
 
   // ---- панель
   const int x = PANEL_X;
@@ -589,7 +632,7 @@ void uiUkraine(LGFX_Sprite& c, const UiCtx& u, bool pick) {
   legendRow(c, x + 12, 382, col::FULL, "Вся область");
   legendRow(c, x + 12, 404, col::PART, "Частково");
   legendRow(c, x + 12, 426, col::YEL, "Загроза");
-  legendRow(c, x + 12, 448, col::CALM, "Спокійно");
+  legendRow(c, x + 12, 448, al.valid ? col::CALM : col::NODATA, al.valid ? "Спокійно" : "Немає даних");
 }
 
 void uiLocal(LGFX_Sprite& c, const UiCtx& u, const MapData& m, bool pick) {
@@ -612,6 +655,7 @@ void uiLocal(LGFX_Sprite& c, const UiCtx& u, const MapData& m, bool pick) {
     tc = col::rgb(255, 120, 110);
     title = "Тривога: " + oblName;
   }
+  else if (u.noData) tc = col::YEL;
   uiTopBar(c, u, title, tc);
 
   std::vector<uint8_t> lv(m.size(), 0);
@@ -619,14 +663,14 @@ void uiLocal(LGFX_Sprite& c, const UiCtx& u, const MapData& m, bool pick) {
     for (size_t i = 0; i < m.size(); ++i) lv[i] = localRegionLevel(al, m, (int)i);
   const bool yellow = al.valid && uid >= 0 && al.yellowOnly[uid];
   auto colorOf = [&](uint8_t l) -> uint16_t {
-    if (!l) return col::CALM;
+    if (!l) return al.valid || pick ? col::CALM : col::NODATA;
     if (yellow) return col::YEL;
     return l == 2 ? col::FULL : col::PART;
   };
 
   for (size_t i = 0; i < m.size(); ++i)
     if (m[i].layer == L_RAION) m.fill(c, i, colorOf(lv[i]), MAP_X, MAP_Y);
-    else if (m[i].layer == L_OBLAST) m.fill(c, i, oblastColor(al, m[i].uid), MAP_X, MAP_Y);
+    else if (m[i].layer == L_OBLAST) m.fill(c, i, pick ? col::CALM : oblastColor(al, m[i].uid), MAP_X, MAP_Y);
   for (size_t i = 0; i < m.size(); ++i)
     if (m[i].layer == L_HROMADA && lv[i] == 2 && (m[i].parent < 0 || lv[m[i].parent] != 2))
       m.fill(c, i, colorOf(2), MAP_X, MAP_Y);
@@ -644,6 +688,8 @@ void uiLocal(LGFX_Sprite& c, const UiCtx& u, const MapData& m, bool pick) {
     if (m[i].layer != L_HROMADA)
       drawLabel(c, m[i].shortName.c_str(), MAP_X + m[i].lx, MAP_Y + m[i].ly, col::TEXT);
   if (u.myPx && !pick) drawMarker(c, MAP_X + (int)u.myLocX, MAP_Y + (int)u.myLocY);
+
+  if (!pick && !al.valid) drawNoData(c, u);
 
   // ---- панель
   const int x = PANEL_X, w = PANEL_W - 20;
@@ -672,7 +718,7 @@ void uiLocal(LGFX_Sprite& c, const UiCtx& u, const MapData& m, bool pick) {
   const char* st = "Спокійно";
   if (!al.valid) {
     sc = col::BTN;
-    st = "Немає даних";
+    st = u.noData ? "Немає" : "Чекаю";  // подробности — на плашке поверх карты
   } else if (u.myLevel == 2) {
     sc = yellow ? col::YEL : col::FULL;
     st = "ТРИВОГА";

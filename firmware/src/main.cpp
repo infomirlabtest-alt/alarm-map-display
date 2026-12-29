@@ -56,6 +56,9 @@ static int srcHttp[SRC_COUNT] = {};
 static uint32_t geoSeen = UINT32_MAX;
 static int lastHttp = 0;
 static uint32_t alertsOkMs = 0;
+static uint32_t goodMs = 0;           // последний ответ любого источника (не сбрасывается при смене источника)
+static bool noData = false;
+static uint32_t simNoDataUntil = 0;   // проверка: POST /api/simnodata
 
 // --- местоположение пользователя
 static float myLat = NAN, myLon = NAN;
@@ -1054,6 +1057,21 @@ static void syncData() {
     activeSrc = sh.active;
     for (int i = 0; i < SRC_COUNT; ++i) srcHttp[i] = sh.src[i].http;
   }
+  // Источники молчат 10 минут — старые тревоги не показываем: серая карта вместо чужого прошлого.
+  // Звука «відбій» при этом нет: alarmPrev хранит прежнее состояние до первого свежего ответа.
+  if (alertsOkMs && (int32_t)(alertsOkMs - goodMs) > 0) goodMs = alertsOkMs;
+  if (simNoDataUntil && due(millis(), simNoDataUntil)) simNoDataUntil = 0;
+  const bool nd = !settings.demo && (simNoDataUntil || millis() - goodMs > ALERTS_NODATA_MS);
+  if (nd != noData) {
+    noData = nd;
+    dirty = true;
+    if (nd && rotAlarm) setRotation(false);
+    if (!nd) alSeen = UINT32_MAX;  // вернуть данные, даже если сервер ответил «без изменений»
+  }
+  if (noData && alView.valid) {
+    alView.valid = false;
+    dirty = true;
+  }
   if (newGeo) {
     resolveLocation();
     markFeedRelevance();
@@ -1116,6 +1134,8 @@ static UiCtx makeCtx() {
   u.stale = !settings.demo && alertsOkMs && millis() - alertsOkMs > ALERTS_STALE_MS;
   u.fx = &fxView;
   u.feed = &feedView;
+  u.noData = noData;
+  u.lastDataAt = goodMs && timeValid() ? time(nullptr) - (time_t)((millis() - goodMs) / 1000) : 0;
   u.power = &powerView;
   u.powerPage = powerPage;
   if (screen == SCR_MENU && menuPage == MP_NET) {
@@ -1307,6 +1327,11 @@ void setup() {
          " psram=" + String(ESP.getFreePsram());
     diagRenderMax = 0;
     webServer().send(200, "text/plain", s);
+  });
+  webServer().on("/api/simnodata", HTTP_POST, [] {  // показать экран «Немає даних» на s секунд
+    const int s = constrain(webServer().arg("s").toInt(), 0, 120);
+    simNoDataUntil = s ? millis() + s * 1000UL : 0;
+    webServer().send(200, "text/plain", "ok");
   });
   webServer().on("/api/touch", HTTP_POST, [] {
     WebServer& s = webServer();

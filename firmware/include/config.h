@@ -1,7 +1,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION "1.3.2"
+#define FW_VERSION "1.3.3"
 
 #ifndef BUZZER_PIN
 #define BUZZER_PIN 17
@@ -21,6 +21,7 @@ constexpr int PANEL_W = SCREEN_W - MAP_W;
 // alerts.in.ua: мягкий лимит 8–10 запросов/мин с IP. 15 c = 4 запроса/мин.
 constexpr uint32_t ALERTS_POLL_MS = 15000;
 constexpr uint32_t ALERTS_STALE_MS = 120000;
+constexpr uint32_t ALERTS_NODATA_MS = 10UL * 60 * 1000;  // старым тревогам больше не верим: серая карта
 constexpr uint32_t WEATHER_POLL_MS = 15UL * 60 * 1000;
 constexpr uint32_t FX_POLL_MS = 30UL * 60 * 1000;
 // Повітряні сили (t.me/s/kpszsu): чаще во время тревоги
