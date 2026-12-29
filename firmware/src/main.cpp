@@ -1323,7 +1323,8 @@ void setup() {
     const NetInfo n = netInfo();
     s += " | net: boot=" + String(n.bootCause) + "/" + String(n.bootReason) + " reset=" + String((int)esp_reset_reason()) +
          " losses=" + String(n.losses) + " lastReason=" + String(n.lossReason) + " lossAt=" + String((long)n.lossAt) +
-         " fail=" + String(n.failReason) + " heap=" + String(ESP.getFreeHeap()) + " minHeap=" + String(ESP.getMinFreeHeap()) + " maxBlock=" + String(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)) +
+         " fail=" + String(n.failReason) + " heap=" + String(ESP.getFreeHeap()) + " tlsMiss=" + String(netTlsMisses()) +
+         " minHeap=" + String(ESP.getMinFreeHeap()) + " maxBlock=" + String(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)) +
          " psram=" + String(ESP.getFreePsram());
     diagRenderMax = 0;
     webServer().send(200, "text/plain", s);

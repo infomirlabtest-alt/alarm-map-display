@@ -59,15 +59,54 @@ static void onEvent(WiFiEvent_t e, WiFiEventInfo_t info) {
 }
 
 // TLS просит два цельных куска по ~16 КБ. Во внутренней памяти за недели работы их не остаётся
-// (12.2026: «SSL - Memory allocation failed», тревоги не обновлялись 43 часа), в PSRAM свободно 6 МБ.
+// (12.2026: «SSL - Memory allocation failed», тревоги не обновлялись 43 часа). В PSRAM их класть нельзя:
+// оттуда непрерывно читается кадр экрана, и при каждом запросе картинка дёргалась. Поэтому два куска
+// внутренней памяти занимаем при старте навсегда; мелочь идёт из общей кучи, запасной путь — PSRAM.
+static constexpr size_t TLS_SLOT = 17 * 1024, TLS_BIG = 8 * 1024;
+static constexpr int TLS_SLOTS = 2;
+static uint8_t* tlsSlot[TLS_SLOTS] = {};
+static bool tlsBusy[TLS_SLOTS] = {};
+static uint32_t tlsMiss = 0;  // сколько раз куска не хватило
+
 static void* tlsCalloc(size_t n, size_t size) {
-  return heap_caps_calloc_prefer(n, size, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (size && n > SIZE_MAX / size) return nullptr;
+  const size_t len = n * size;
+  if (len >= TLS_BIG && len <= TLS_SLOT) {
+    uint8_t* got = nullptr;
+    portENTER_CRITICAL(&mux);
+    for (int i = 0; i < TLS_SLOTS && !got; ++i)
+      if (tlsSlot[i] && !tlsBusy[i]) {
+        tlsBusy[i] = true;
+        got = tlsSlot[i];
+      }
+    if (!got) ++tlsMiss;
+    portEXIT_CRITICAL(&mux);
+    if (got) {
+      memset(got, 0, len);
+      return got;
+    }
+  }
+  return heap_caps_calloc_prefer(n, size, 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
+static void tlsFree(void* ptr) {
+  if (!ptr) return;
+  for (int i = 0; i < TLS_SLOTS; ++i)
+    if (ptr == tlsSlot[i]) {
+      portENTER_CRITICAL(&mux);
+      tlsBusy[i] = false;
+      portEXIT_CRITICAL(&mux);
+      return;
+    }
+  heap_caps_free(ptr);
 }
 
 void netMemInit() {
-  mbedtls_platform_set_calloc_free(tlsCalloc, heap_caps_free);
-  heap_caps_malloc_extmem_enable(512);  // остальные блоки крупнее 512 байт — тоже в PSRAM
+  for (auto& s : tlsSlot) s = (uint8_t*)heap_caps_malloc(TLS_SLOT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  mbedtls_platform_set_calloc_free(tlsCalloc, tlsFree);
 }
+
+uint32_t netTlsMisses() { return tlsMiss; }
 
 void netmonBegin() {
   if (rtcMagic == MAGIC && esp_reset_reason() == ESP_RST_SW) {

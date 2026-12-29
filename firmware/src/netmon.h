@@ -16,7 +16,8 @@ struct NetInfo {
   uint8_t bootReason = 0;   // причина обрыва, из-за которого перезагрузились
 };
 
-void netMemInit();                // первым делом в setup(): память TLS — в PSRAM
+void netMemInit();                // первым делом в setup(): резерв памяти под TLS
+uint32_t netTlsMisses();          // сколько раз резерва не хватило
 void netmonBegin();               // до подключения к Wi-Fi
 NetInfo netInfo();
 String netReasonText(uint8_t r);  // «точку не знайдено (201)»
