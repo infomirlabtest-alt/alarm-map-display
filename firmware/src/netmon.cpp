@@ -1,6 +1,8 @@
 #include "netmon.h"
 
 #include <WiFi.h>
+#include <esp_heap_caps.h>
+#include <mbedtls/platform.h>
 
 // Сроки без связи: переподключение → перезапуск радио → перезагрузка
 static constexpr uint32_t RETRY_FIRST_MS = 20000, RETRY_MS = 30000;
@@ -54,6 +56,17 @@ static void onEvent(WiFiEvent_t e, WiFiEventInfo_t info) {
     g.lossAt = t;
   }
   portEXIT_CRITICAL(&mux);
+}
+
+// TLS просит два цельных куска по ~16 КБ. Во внутренней памяти за недели работы их не остаётся
+// (12.2026: «SSL - Memory allocation failed», тревоги не обновлялись 43 часа), в PSRAM свободно 6 МБ.
+static void* tlsCalloc(size_t n, size_t size) {
+  return heap_caps_calloc_prefer(n, size, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
+void netMemInit() {
+  mbedtls_platform_set_calloc_free(tlsCalloc, heap_caps_free);
+  heap_caps_malloc_extmem_enable(512);  // остальные блоки крупнее 512 байт — тоже в PSRAM
 }
 
 void netmonBegin() {
@@ -129,6 +142,7 @@ void netWatch(uint32_t lastOkMs) {
     radioAt = now + RADIO_MS;
     // связь формально есть, но запросы давно не проходят
     const uint32_t quiet = min(now - n.upSinceMs, now - lastOkMs);
+    if (now - lastOkMs > REBOOT_MS) rebootWith(NB_NO_DATA);  // переподключение не помогло
     if (quiet > NO_DATA_MS && now - forcedAt > NO_DATA_MS) {
       forcedAt = now;
       log_e("no data for %u s, reconnecting", (unsigned)(quiet / 1000));

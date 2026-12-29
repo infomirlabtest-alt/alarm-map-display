@@ -80,6 +80,7 @@ static void handleRoot() {
     if (n.losses) h += " (останній: " + netReasonText(n.lossReason) + ")";
     if (n.bootCause == NB_WIFI_LOST) h += " · перезавантажено через втрату Wi-Fi: " + netReasonText(n.bootReason);
     else if (n.bootCause == NB_NET_STUCK) h += " · перезавантажено: мережева задача зависла";
+    else if (n.bootCause == NB_NO_DATA) h += " · перезавантажено: сервери не відповідали 30 хв";
   }
   h += "<br>Локація: ";
   if (geoOk) h += String(lat, 4) + ", " + String(lon, 4) + " — " + esc(src);

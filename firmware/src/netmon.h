@@ -2,7 +2,7 @@
 #include <Arduino.h>
 
 // Наблюдение за Wi-Fi: причина и число обрывов, восстановление связи.
-enum NetBoot : uint8_t { NB_NORMAL, NB_WIFI_LOST, NB_NET_STUCK };
+enum NetBoot : uint8_t { NB_NORMAL, NB_WIFI_LOST, NB_NET_STUCK, NB_NO_DATA };
 
 struct NetInfo {
   bool up = false;
@@ -16,6 +16,7 @@ struct NetInfo {
   uint8_t bootReason = 0;   // причина обрыва, из-за которого перезагрузились
 };
 
+void netMemInit();                // первым делом в setup(): память TLS — в PSRAM
 void netmonBegin();               // до подключения к Wi-Fi
 NetInfo netInfo();
 String netReasonText(uint8_t r);  // «точку не знайдено (201)»
